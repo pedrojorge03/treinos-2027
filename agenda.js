@@ -130,7 +130,7 @@
             ${opt("", "Padrão: " + def.name, cur)}
             ${cur === "@keep" && ov ? opt("@keep", "Atividade: " + (ov.label || "Outro"), cur) : ""}
             <optgroup label="Academia">${T.gymTypes().map((g) => opt(g, App.label(g), cur)).join("")}</optgroup>
-            <optgroup label="Cardio">${T.CARDIO_KINDS.filter((k) => k !== "Outro").map((k) => opt(k, k, cur)).join("")}</optgroup>${opt(T.REST, "Descanso", cur)}</select></div>`; }).join("")}
+            <optgroup label="Cardio">${T.cardioKinds().filter((k) => k !== "Outro").map((k) => opt(k, App.label(k), cur)).join("")}</optgroup>${opt(T.REST, "Descanso", cur)}</select></div>`; }).join("")}
       <button type="button" class="btn primary" data-act="wp-save">Salvar programação</button>
       <button type="button" class="link" data-act="wp-clear">Limpar a programação desta semana</button>
       <button type="button" class="link" data-act="close">Cancelar</button>`;

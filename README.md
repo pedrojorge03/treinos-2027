@@ -25,6 +25,7 @@ Site estático, sem build. `logic.js` (contas), `diet.js` (leitura do PDF), `exe
 ## Tudo editável
 
 - **Agenda**: calendário normal de 2020 a 2100 (independente do plano): dias passados tracejados, próximos em cinza, treino feito, treino programado, compromissos e **feriados** (nacionais, móveis e, se quiser, do Distrito Federal); a semana em Hoje é navegável (dias passados e futuros); programar a semana; compromissos com hora e repetição; metas do dia confirmáveis ali.
+- **Treino** tem 3 seções: **Treinar** (meus treinos e meus cardios, no mesmo formato: registrar/iniciar, lápis, novo), **Histórico** completo (busca, filtros e totais por mês) e **Exercícios** (criar, editar e excluir qualquer um, inclusive os que já vêm prontos).
 - **Treinos**: criar treinos próprios (ficam fixos na lista), renomear, excluir (inclusive os 4 que já vêm prontos, com opção de restaurar); editar a rotina da semana (qual treino em cada dia, horário e detalhe); tipos de atividade próprios; exercícios próprios.
 - **Plano/meta de treinos** (Progresso › Metas): nome, treinos por semana, datas de início e fim.
 - **Dieta**: nome, horário, opções e alimentos de cada refeição e as seções de texto do plano; adicionar, mover e excluir refeições; meta de calorias; alimentos próprios.

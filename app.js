@@ -189,8 +189,8 @@
     const plan = tp.mode === "plan", ov = App.state.plans[tp.date];
     return `<p class="eyebrow">${esc(longDate(tp.date))}</p><h2>${plan ? "O que você vai fazer?" : "Qual treino você fez?"}</h2>
       <p class="label" style="margin:16px 0 4px">Academia</p>${T.gymTypes().map(row).join("")}
-      <p class="label" style="margin:16px 0 4px">Cardio e outras atividades</p>${T.CARDIO_KINDS.filter((k) => k !== OTHER).map(row).join("")}
-      ${App.state.savedActivities.map((n) => `<button type="button" class="opt-row" data-act="tp-saved" data-label="${esc(n)}" aria-pressed="${tp.type === OTHER && tp.label === n}"><span>${esc(n)}</span><i class="tick">${CHECK}</i></button>`).join("")}${row(OTHER)}
+      <p class="label" style="margin:16px 0 4px">Cardio e outras atividades</p>${T.cardioKinds().filter((k) => k !== OTHER).map(row).join("")}
+      ${App.state.savedActivities.map((n) => `<button type="button" class="opt-row" data-act="tp-saved" data-label="${esc(n)}" aria-pressed="${tp.type === OTHER && tp.label === n}"><span>${esc(n)}</span><i class="tick">${CHECK}</i></button>`).join("")}${T.cardioKinds().includes(OTHER) || tp.type === OTHER ? row(OTHER) : ""}
       ${plan ? `<button type="button" class="opt-row" data-act="tp-sel" data-type="${T.REST}" aria-pressed="${tp.type === T.REST}"><span>Descanso</span><i class="tick">${CHECK}</i></button>` : ""}
       ${tp.type === OTHER ? `<label class="field"><span>Nome da atividade</span><input type="text" id="tpLabel" data-input="tp-label" value="${esc(tp.label)}" maxlength="40" placeholder="Ex.: Natação, Jiu-jitsu, Caminhada" autocomplete="off"></label>
         <button type="button" class="link-inline" id="tpSave" data-act="tp-save-activity" style="margin-top:8px" ${canSaveActivity() ? "" : "hidden"}>Salvar este nome nos meus tipos</button>
@@ -206,22 +206,14 @@
   function trainCard(S, date) {
     const st = App.state, t = App.today(), p = T.planned(date);
     const isToday = date === t, future = date > t;
-    let note = "";
-    if (isToday && !S.started) {
-      const n = S.daysToStart;
-      note = `<section class="card note"><p><b>O plano “${planName()}” começa em ${n} ${n === 1 ? "dia" : "dias"}</b> (${brDate(T.plan().start)}). Até lá, tudo o que você registrar fica no histórico, mas <b>não conta na meta do plano</b>.</p>
-        ${App.isTest() ? "" : '<button type="button" class="link-inline" data-act="tab" data-tab="ajustes">Quer só experimentar? Use o modo teste em Ajustes</button>'}</section>`;
-    } else if (isToday && S.ended) {
-      note = `<section class="card note"><p><b>O plano “${planName()}” terminou</b> em ${brDate(T.plan().end)}: ${S.done} de ${S.targetTotal} treinos, média de ${num1(S.avg)} por semana. Novos registros ficam no histórico e nas suas metas.</p></section>`;
-    }
+    const note = "";
     const e = st.days[date], ws = workoutOf(date), cs = st.cardio.filter((c) => c.date === date);
     const lw = ws[ws.length - 1], lc = cs[cs.length - 1];
     const logged = (lw ? `<button type="button" class="logged" data-act="wk-detail" data-id="${esc(lw.id)}">${CHECK}<span>Treino registrado · ${T.workoutStats(lw).sets} séries</span><i>ver</i></button>` : "")
-      + (lc ? `<button type="button" class="logged" data-act="cd-detail" data-id="${esc(lc.id)}">${CHECK}<span>Cardio registrado · ${esc(lc.kind === "Outro" && lc.name ? lc.name : lc.kind)}${lc.minutes ? " · " + lc.minutes + " min" : ""}</span><i>ver</i></button>` : "");
+      + (lc ? `<button type="button" class="logged" data-act="cd-detail" data-id="${esc(lc.id)}">${CHECK}<span>Cardio registrado · ${esc(lc.kind === "Outro" && lc.name ? lc.name : App.label(lc.kind))}${lc.minutes ? " · " + lc.minutes + " min" : ""}</span><i>ver</i></button>` : "");
     let action;
     if (e) {
       action = `<div class="done-state">${CHECK} Treino feito · ${esc(App.dayLabel(e))}</div>
-        ${T.inPlan(date) ? "" : `<p class="muted small center" style="margin-top:8px">Fora do plano “${planName()}”: fica no histórico e não conta na meta.</p>`}
         ${T.CARDIO_KINDS.includes(e.type) && !lc ? `<button type="button" class="btn secondary" data-act="cd-new" data-kind="${esc(e.type)}" data-name="${esc(e.label || "")}" data-date="${date}">Registrar detalhes do cardio (tempo, distância)</button>` : ""}
         <textarea data-input="day-note" data-date="${date}" maxlength="500" rows="2" placeholder="Anotação do treino (opcional)" aria-label="Anotação do treino" class="meal-text" style="margin-top:12px">${esc(e.note)}</textarea>
         <div class="link-row"><button type="button" class="link" data-act="tp-open" data-date="${date}">Alterar treino</button>

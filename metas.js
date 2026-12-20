@@ -240,7 +240,7 @@
   function typeOptions(sel) {
     const opt = (t, l) => `<option value="${esc(t)}" ${sel === t ? "selected" : ""}>${esc(l)}</option>`;
     return `<optgroup label="Academia">${T.gymTypes().map((t) => opt(t, App.label(t))).join("")}</optgroup>
-      <optgroup label="Cardio e outros">${T.CARDIO_KINDS.map((t) => opt(t, t)).join("")}</optgroup>${opt(T.REST, "Descanso")}`;
+      <optgroup label="Cardio e outros">${T.cardioKinds().map((t) => opt(t, App.label(t))).join("")}</optgroup>${opt(T.REST, "Descanso")}`;
   }
   function planSheet() {
     return `<p class="eyebrow">Meta de treinos</p><h2>Editar plano</h2>
