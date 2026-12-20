@@ -15,14 +15,18 @@
 
   // Semana fixa do plano (0 = domingo ... 6 = sábado)
   const SCHEDULE = [
-    { name: "Academia · Peito, tríceps e ombro", type: "Peito, tríceps e ombro", time: "11h às 12h" },
-    { name: "Cardio · HYROX", type: "HYROX", time: "7h30 às 8h30 · Riven Fitness" },
-    { name: "Academia · Costas e bíceps", type: "Costas e bíceps", time: "20h às 21h" },
-    { name: "Cardio · HYROX ou futebol", type: "HYROX", time: "HYROX 7h30 às 8h30 ou futebol à noite" },
-    { name: "Academia · Perna completo", type: "Perna completo", time: "12h às 13h" },
-    { name: "Academia · Peito, ombro e bíceps", type: "Peito, ombro e bíceps", time: "12h às 13h" },
-    { name: "Cardio · HYROX", type: "HYROX", time: "10h · Riven Fitness ou Bodytech" },
+    { name: "Academia · Peito, tríceps e ombro", type: "Peito, tríceps e ombro", time: "11h às 12h", gym: true },
+    { name: "Cardio · HYROX", type: "HYROX", time: "7h30 às 8h30 · Riven Fitness", gym: false },
+    { name: "Academia · Costas e bíceps", type: "Costas e bíceps", time: "20h às 21h", gym: true },
+    { name: "Cardio · HYROX ou futebol", type: "HYROX", time: "HYROX 7h30 às 8h30 ou futebol à noite", gym: false },
+    { name: "Academia · Perna completo", type: "Perna completo", time: "12h às 13h", gym: true },
+    { name: "Academia · Peito, ombro e bíceps", type: "Peito, ombro e bíceps", time: "12h às 13h", gym: true },
+    { name: "Cardio · HYROX", type: "HYROX", time: "10h · Riven Fitness ou Bodytech", gym: false },
   ];
+
+  const SET_TYPES = ["n", "w", "f", "d"]; // normal, aquecimento, falha, drop
+  const MEAL_STATUS = ["sim", "parcial", "nao", "livre"];
+  const EX_GROUPS = ["Peito", "Costas", "Ombro", "Bíceps", "Tríceps", "Perna", "Core", "Outro"];
 
   const pad = (n) => String(n).padStart(2, "0");
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -55,9 +59,96 @@
     return Number.isFinite(n) ? Math.min(7, Math.max(1, n)) : DEFAULT_GOAL;
   };
 
+  /* ---------- Validação de dados vindos de fora (localStorage, backup importado) ---------- */
+  const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+  const num = (v, min, max) => {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= min && n <= max ? Math.round(n * 100) / 100 : null;
+  };
+  const slug = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "item";
+
+  function normalizeExercises(list) {
+    const out = [];
+    for (const e of Array.isArray(list) ? list.slice(0, 40) : []) {
+      if (!e || typeof e !== "object") continue;
+      const name = str(e.name, 80).trim();
+      if (!name) continue;
+      out.push({
+        id: str(e.id, 60) || "ex-" + slug(name),
+        name,
+        note: str(e.note, 300),
+        sets: (Array.isArray(e.sets) ? e.sets.slice(0, 40) : []).filter((s) => s && typeof s === "object").map((s) => ({
+          kg: num(s.kg, 0, 2000), reps: num(s.reps, 0, 999),
+          type: SET_TYPES.includes(s.type) ? s.type : "n", done: s.done === true,
+        })),
+      });
+    }
+    return out;
+  }
+  function normalizeWorkout(w) {
+    if (!w || typeof w !== "object" || !isValidDate(w.date)) return null;
+    const started = Number(w.startedAt);
+    const ended = w.endedAt === null || w.endedAt === undefined ? null : Number(w.endedAt);
+    return {
+      id: str(w.id, 40) || "w" + Math.abs(Math.round(utc(w.date) / 1000)),
+      date: w.date, name: str(w.name, 60).trim() || "Treino",
+      startedAt: Number.isFinite(started) ? started : 0,
+      endedAt: Number.isFinite(ended) ? ended : null,
+      exercises: normalizeExercises(w.exercises),
+    };
+  }
+
+  const MAX_ITEMS = 60;
+  function normalizeDiet(d) {
+    if (!d || typeof d !== "object" || !Array.isArray(d.meals)) return null;
+    const meals = [];
+    const used = new Set();
+    for (const m of d.meals.slice(0, 20)) {
+      if (!m || typeof m !== "object") continue;
+      const title = str(m.title, 60).trim();
+      if (!title) continue;
+      let key = slug(title), n = 2;
+      while (used.has(key)) key = slug(title) + "-" + n++;
+      used.add(key);
+      const options = (Array.isArray(m.options) ? m.options.slice(0, 8) : []).map((o) => ({
+        label: str(o && o.label, 30),
+        items: (Array.isArray(o && o.items) ? o.items.slice(0, MAX_ITEMS) : []).map((it) => ({ text: str(it && it.text, 240), sep: !!(it && it.sep) })).filter((it) => it.text),
+      })).filter((o) => o.items.length);
+      meals.push({ key, title, time: /^\d{1,2}:\d{2}$/.test(m.time) ? m.time : null, options, notes: (Array.isArray(m.notes) ? m.notes.slice(0, 10) : []).map((t) => str(t, 240)).filter(Boolean) });
+    }
+    return {
+      fileName: str(d.fileName, 120), importedAt: str(d.importedAt, 40),
+      prescribedAt: isValidDate(d.prescribedAt) ? d.prescribedAt : null,
+      validDays: num(d.validDays, 1, 365), freeMeals: num(d.freeMeals, 0, 14), meals,
+      sections: (Array.isArray(d.sections) ? d.sections.slice(0, 10) : []).map((s) => ({
+        title: str(s && s.title, 80), lines: (Array.isArray(s && s.lines) ? s.lines.slice(0, 400) : []).map((l) => str(l, 300)).filter(Boolean),
+      })).filter((s) => s.title && s.lines.length),
+    };
+  }
+
+  function normalizeMeals(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const date of Object.keys(raw)) {
+      if (!isValidDate(date) || !raw[date] || typeof raw[date] !== "object") continue;
+      const day = {};
+      for (const key of Object.keys(raw[date]).slice(0, 30)) {
+        const e = raw[date][key];
+        if (!e || typeof e !== "object") continue;
+        const status = MEAL_STATUS.includes(e.status) ? e.status : null;
+        const text = str(e.text, 500), option = str(e.option, 30) || null;
+        if (!status && !text && !option) continue;
+        day[slug(key)] = { title: str(e.title, 60) || key, option, status, text };
+      }
+      if (Object.keys(day).length) out[date] = day;
+    }
+    return out;
+  }
+
   // Aceita dados de fora (backup importado, localStorage) e devolve algo seguro.
   function normalizeState(raw) {
-    const out = { goal: DEFAULT_GOAL, days: {} };
+    const out = { goal: DEFAULT_GOAL, days: {}, workouts: [], active: null, customExercises: [], restSec: 90, meals: {}, diet: null };
     if (!raw || typeof raw !== "object") return out;
     out.goal = raw.goal === undefined ? DEFAULT_GOAL : clampGoal(raw.goal);
     const days = raw.days && typeof raw.days === "object" ? raw.days : {};
@@ -65,14 +156,32 @@
       if (!isValidDate(k) || !inPlan(k)) continue;
       const v = days[k];
       if (!v || typeof v !== "object") continue;
-      out.days[k] = {
-        type: TYPES.includes(LEGACY_TYPES[v.type] || v.type) ? (LEGACY_TYPES[v.type] || v.type) : "Outro",
-        note: typeof v.note === "string" ? v.note.slice(0, 500) : "",
-      };
+      const type = LEGACY_TYPES[v.type] || v.type;
+      out.days[k] = { type: TYPES.includes(type) ? type : "Outro", note: typeof v.note === "string" ? v.note.slice(0, 500) : "" };
     }
+    const seen = new Set();
+    for (const w of Array.isArray(raw.workouts) ? raw.workouts.slice(0, 5000) : []) {
+      const nw = normalizeWorkout(w);
+      if (!nw || nw.endedAt === null || seen.has(nw.id)) continue;
+      seen.add(nw.id); out.workouts.push(nw);
+    }
+    out.workouts.sort((a, b) => (a.date === b.date ? a.startedAt - b.startedAt : a.date < b.date ? -1 : 1));
+    const act = normalizeWorkout(raw.active);
+    if (act && act.endedAt === null) out.active = act;
+    const customSeen = new Set();
+    for (const e of Array.isArray(raw.customExercises) ? raw.customExercises.slice(0, 200) : []) {
+      const name = str(e && e.name, 80).trim();
+      if (!name || customSeen.has(name.toLowerCase())) continue;
+      customSeen.add(name.toLowerCase());
+      out.customExercises.push({ id: str(e.id, 60) || "ex-c-" + slug(name), name, group: EX_GROUPS.includes(e.group) ? e.group : "Outro" });
+    }
+    out.restSec = raw.restSec === undefined ? 90 : Math.min(600, Math.max(15, Math.round(Number(raw.restSec)) || 90));
+    out.meals = normalizeMeals(raw.meals);
+    out.diet = normalizeDiet(raw.diet);
     return out;
   }
 
+  /* ---------- Estatísticas do plano (check diário) ---------- */
   function stats(state, today) {
     const goal = clampGoal(state.goal);
     const total = diffDays(PLAN_START, PLAN_END) + 1;
@@ -157,6 +266,122 @@
     return { start, days, count };
   }
 
-  return { PLAN_START, PLAN_END, DEFAULT_GOAL, TYPES, SCHEDULE, parse, fmt, isValidDate, diffDays, addDays, dow, planned, inPlan,
-    clampGoal, normalizeState, stats, weekFor };
+  /* ---------- Treinos (registro de séries) ---------- */
+  const isWork = (s) => s.done && s.type !== "w"; // aquecimento não entra nas contas
+  const setVolume = (s) => (isWork(s) && s.kg > 0 && s.reps > 0 ? s.kg * s.reps : 0);
+  function workoutStats(w) {
+    let volume = 0, sets = 0, exercises = 0;
+    for (const e of w.exercises) {
+      let any = false;
+      for (const s of e.sets) { if (isWork(s)) { sets++; any = true; } volume += setVolume(s); }
+      if (any) exercises++;
+    }
+    const durationSec = w.endedAt && w.startedAt ? Math.max(0, Math.round((w.endedAt - w.startedAt) / 1000)) : 0;
+    return { volume: Math.round(volume), sets, exercises, durationSec };
+  }
+  const byRecency = (a, b) => (a.date === b.date ? (b.endedAt || 0) - (a.endedAt || 0) : a.date < b.date ? 1 : -1);
+
+  // Séries concluídas do mesmo exercício no treino anterior (para mostrar "Anterior" e sugerir valores)
+  function previousSets(state, exId, exceptId) {
+    for (const w of state.workouts.slice().sort(byRecency)) {
+      if (w.id === exceptId) continue;
+      const ex = w.exercises.find((e) => e.id === exId);
+      if (ex) { const sets = ex.sets.filter((s) => s.done); if (sets.length) return sets; }
+    }
+    return [];
+  }
+  function exerciseHistory(state, exId) {
+    const out = [];
+    for (const w of state.workouts.slice().sort(byRecency)) {
+      const ex = w.exercises.find((e) => e.id === exId);
+      if (!ex) continue;
+      const sets = ex.sets.filter((s) => s.done);
+      if (!sets.length) continue;
+      const work = sets.filter((s) => s.type !== "w");
+      out.push({ date: w.date, workout: w.name, sets, maxKg: work.reduce((m, s) => Math.max(m, s.kg || 0), 0), volume: Math.round(work.reduce((v, s) => v + setVolume(s), 0)) });
+    }
+    return out;
+  }
+  const lastWorkoutNamed = (state, name) => state.workouts.slice().sort(byRecency).find((w) => w.name === name) || null;
+
+  // Fecha o treino em andamento: descarta séries não concluídas, calcula recordes e devolve o treino pronto
+  function finishWorkout(state, active, nowMs) {
+    const exercises = active.exercises
+      .map((e) => ({ ...e, sets: e.sets.filter((s) => s.done).map((s) => ({ ...s })) }))
+      .filter((e) => e.sets.length);
+    const workout = { ...active, exercises, endedAt: nowMs };
+    const prs = [];
+    for (const e of exercises) {
+      const now = e.sets.filter((s) => s.type !== "w").reduce((m, s) => Math.max(m, s.kg || 0), 0);
+      const hist = exerciseHistory(state, e.id).reduce((m, h) => Math.max(m, h.maxKg), 0);
+      if (hist > 0 && now > hist) prs.push({ name: e.name, kg: now, before: hist });
+    }
+    return { workout, prs, stats: workoutStats(workout) };
+  }
+
+  function workoutTotals(state) {
+    let volume = 0, sets = 0, duration = 0;
+    for (const w of state.workouts) { const s = workoutStats(w); volume += s.volume; sets += s.sets; duration += s.durationSec; }
+    return { count: state.workouts.length, volume, sets, avgDurationSec: state.workouts.length ? Math.round(duration / state.workouts.length) : 0 };
+  }
+
+  /* ---------- Dieta ---------- */
+  const DEFAULT_MEALS = ["Café da manhã", "Almoço", "Lanche da tarde", "Jantar"];
+  // Refeições do dia: as do plano atual + as que já têm registro naquela data (de um plano antigo)
+  function mealSlots(state, date) {
+    const slots = [];
+    const seen = new Set();
+    const base = state.diet && state.diet.meals.length ? state.diet.meals : DEFAULT_MEALS.map((t) => ({ key: slug(t), title: t, time: null, options: [], notes: [] }));
+    for (const m of base) { slots.push({ key: m.key, title: m.title, time: m.time, meal: m.options.length || m.notes.length ? m : null }); seen.add(m.key); }
+    const logged = (state.meals && state.meals[date]) || {};
+    for (const key of Object.keys(logged)) if (!seen.has(key)) slots.push({ key, title: logged[key].title, time: null, meal: null, old: true });
+    return slots;
+  }
+  function mealsSummary(state, date) {
+    const slots = mealSlots(state, date).filter((s) => !s.old);
+    const log = (state.meals && state.meals[date]) || {};
+    let logged = 0, followed = 0;
+    for (const s of slots) {
+      const e = log[s.key];
+      if (e && (e.status || e.text)) logged++;
+      if (e && (e.status === "sim" || e.status === "livre")) followed++;
+    }
+    return { total: slots.length, logged, followed };
+  }
+  function freeMealsInWeek(state, date) {
+    const start = addDays(date, -dow(date));
+    let n = 0;
+    for (let i = 0; i < 7; i++) {
+      const day = state.meals && state.meals[addDays(start, i)];
+      if (day) for (const k of Object.keys(day)) if (day[k].status === "livre") n++;
+    }
+    return n;
+  }
+  // % das refeições registradas que seguiram o plano nos últimos N dias (parcial vale meio)
+  function dietAdherence(state, today, days) {
+    let score = 0, total = 0, daysLogged = 0;
+    for (let i = 0; i < days; i++) {
+      const day = state.meals && state.meals[addDays(today, -i)];
+      if (!day) continue;
+      let any = false;
+      for (const k of Object.keys(day)) {
+        const s = day[k].status;
+        if (!s) continue;
+        any = true; total++;
+        if (s === "sim" || s === "livre") score += 1; else if (s === "parcial") score += 0.5;
+      }
+      if (any) daysLogged++;
+    }
+    return { pct: total ? Math.round((score / total) * 100) : null, daysLogged, total };
+  }
+  function dietExpiry(diet) {
+    if (!diet || !diet.prescribedAt || !diet.validDays) return null;
+    return addDays(diet.prescribedAt, diet.validDays);
+  }
+
+  return { PLAN_START, PLAN_END, DEFAULT_GOAL, TYPES, SCHEDULE, SET_TYPES, MEAL_STATUS, EX_GROUPS, DEFAULT_MEALS,
+    parse, fmt, isValidDate, diffDays, addDays, dow, planned, inPlan, clampGoal, slug,
+    normalizeState, normalizeDiet, normalizeWorkout, stats, weekFor,
+    setVolume, workoutStats, previousSets, exerciseHistory, lastWorkoutNamed, finishWorkout, workoutTotals,
+    mealSlots, mealsSummary, freeMealsInWeek, dietAdherence, dietExpiry };
 });

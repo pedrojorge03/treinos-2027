@@ -1,100 +1,201 @@
+/* Núcleo do app: estado, abas, telas Hoje / Progresso / Ajustes e janelas (sheets). Treino e Dieta ficam em módulos próprios. */
 (function () {
   "use strict";
   const T = window.Treinos;
+  const App = (window.App = { T, actions: {}, inputs: {}, changes: {}, views: {}, ui: { tab: "hoje", prog: "calendario", workoutOpen: false, sheet: null }, state: null });
 
   const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
   const WEEKDAYS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
   const WD_LETTER = ["D", "S", "T", "Q", "Q", "S", "S"];
+  const TABS = ["hoje", "treino", "dieta", "progresso", "ajustes"];
 
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const num1 = (n) => n.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const num0 = (n) => Math.round(n).toLocaleString("pt-BR");
   const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const longDate = (s) => { const d = T.parse(s); return `${WEEKDAYS[d.getDay()]}, ${d.getDate()} de ${MONTHS[d.getMonth()]}`; };
+  const shortDate = (s) => { const d = T.parse(s); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`; };
+  const brDate = (s) => s.split("-").reverse().join("/");
+  Object.assign(App, { MONTHS, WEEKDAYS, WD_LETTER, esc, num1, num0, CHECK, longDate, shortDate, brDate });
 
-  // Modo demonstração: ?hoje=2027-03-10 simula outra data, com dados separados (não mexe nos reais)
-  const demoParam = new URLSearchParams(location.search).get("hoje");
-  const demo = demoParam && T.isValidDate(demoParam) ? demoParam : null;
-  const KEY = demo ? "treinos2027:demo" : "treinos2027:v1";
-  const today = () => demo || T.fmt(new Date());
+  const $ = (id) => document.getElementById(id);
+  const view = $("view"), sheetEl = $("sheet"), banner = $("banner"), toastEl = $("toast");
 
+  /* ---------- Modo (real / teste / demonstração por URL) ---------- */
+  const META_KEY = "treinos2027:meta";
+  const demoParam = (() => { const p = new URLSearchParams(location.search).get("hoje"); return p && T.isValidDate(p) ? p : null; })();
+  function readMeta() {
+    try {
+      const m = JSON.parse(localStorage.getItem(META_KEY) || "null");
+      return { teste: !!(m && m.teste), hoje: m && T.isValidDate(m.hoje) ? m.hoje : T.PLAN_START };
+    } catch (e) { return { teste: false, hoje: T.PLAN_START }; }
+  }
+  App.meta = readMeta();
+  App.isTest = () => !!demoParam || App.meta.teste;
+  App.keyName = () => (demoParam ? "treinos2027:demo" : App.meta.teste ? "treinos2027:teste" : "treinos2027:v1");
+  App.today = () => demoParam || (App.meta.teste ? App.meta.hoje : T.fmt(new Date()));
+  App.inPlanNow = () => T.inPlan(App.today());
+
+  /* ---------- Armazenamento ---------- */
   let storageOk = true;
   function load() {
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = localStorage.getItem(App.keyName());
       if (raw) return T.normalizeState(JSON.parse(raw));
-    } catch (e) { storageOk = !(e && e.name === "SecurityError") && storageOk; }
+    } catch (e) { if (e && e.name === "SecurityError") storageOk = false; }
     return T.normalizeState({});
   }
+  let saveTimer = null;
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    clearTimeout(saveTimer); saveTimer = null;
+    try { localStorage.setItem(App.keyName(), JSON.stringify(App.state)); }
     catch (e) { storageOk = false; renderBanner(); }
   }
+  App.save = save;
+  App.saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(save, 350); };
+  const flush = () => { if (saveTimer) save(); };
+  addEventListener("pagehide", flush);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
 
-  let state = load();
-  let tab = ["hoje", "calendario", "estatisticas", "ajustes"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "hoje";
-  let sheetDate = null;
-  const anchor = () => { const t = today(); return t < T.PLAN_START ? T.PLAN_START : t > T.PLAN_END ? T.PLAN_END : t; };
-  let cal = { y: 2027, m: T.parse(anchor()).getMonth() };
+  // PDF original do plano alimentar (IndexedDB; um por modo)
+  const idb = (mode, fn) => new Promise((resolve) => {
+    try {
+      const rq = indexedDB.open("treinos2027", 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore("pdf");
+      rq.onerror = () => resolve(null);
+      rq.onsuccess = () => {
+        const tx = rq.result.transaction("pdf", mode);
+        const r = fn(tx.objectStore("pdf"));
+        tx.oncomplete = () => resolve(r && "result" in r ? r.result : null);
+        tx.onerror = () => resolve(null);
+      };
+    } catch (e) { resolve(null); }
+  });
+  App.pdfStore = {
+    put: (blob) => idb("readwrite", (s) => s.put(blob, App.keyName())),
+    get: () => idb("readonly", (s) => s.get(App.keyName())),
+    del: () => idb("readwrite", (s) => s.delete(App.keyName())),
+  };
 
-  const $ = (id) => document.getElementById(id);
-  const view = $("view"), sheet = $("sheet"), banner = $("banner");
+  /* ---------- Camadas (janelas) e botão voltar do celular ---------- */
+  const H = { depth: 0, skip: 0 };
+  function pushLayer() { try { history.pushState({ layer: true }, ""); H.depth++; } catch (e) {} }
+  function popLayer() { if (H.depth > 0) { H.depth--; H.skip++; try { history.back(); } catch (e) { H.skip--; } } }
+  addEventListener("popstate", () => {
+    if (H.skip > 0) { H.skip--; return; }
+    if (H.depth > 0) { H.depth--; App.closeTopLayer(true); }
+  });
+  App.closeTopLayer = (fromPop) => {
+    if (App.ui.sheet) { App.ui.sheet = null; renderSheet(); if (!fromPop) popLayer(); }
+    else if (App.ui.workoutOpen) { App.ui.workoutOpen = false; App.render(); if (!fromPop) popLayer(); }
+  };
+  App.setWorkoutOpen = (open) => {
+    if (open === App.ui.workoutOpen) return;
+    App.ui.workoutOpen = open;
+    if (open) pushLayer(); else popLayer();
+    App.render();
+  };
 
-  const longDate = (s) => { const d = T.parse(s); return `${WEEKDAYS[d.getDay()]}, ${d.getDate()} de ${MONTHS[d.getMonth()]}`; };
-  const shortDate = (s) => { const d = T.parse(s); return `${d.getDate()}/${String(d.getMonth() + 1).padStart(2, "0")}`; };
-  const canEdit = (date) => T.inPlan(date) && date <= today();
+  App.openSheet = (fn, opts) => {
+    const wasOpen = !!App.ui.sheet;
+    App.ui.sheet = { fn, tall: !!(opts && opts.tall) };
+    if (!wasOpen) pushLayer();
+    renderSheet();
+  };
+  App.closeSheet = () => { if (!App.ui.sheet) return; App.ui.sheet = null; renderSheet(); popLayer(); };
+  App.refreshSheet = () => renderSheet();
+  function renderSheet() {
+    const s = App.ui.sheet;
+    if (!s) { sheetEl.hidden = true; sheetEl.innerHTML = ""; return; }
+    const prev = sheetEl.querySelector(".panel");
+    const top = prev ? prev.scrollTop : 0;
+    sheetEl.hidden = false;
+    sheetEl.innerHTML = `<div class="panel${s.tall ? " tall" : ""}" role="dialog" aria-modal="true"><div class="grab"></div>${s.fn()}</div>`;
+    const panel = sheetEl.querySelector(".panel");
+    if (prev) panel.scrollTop = top;
+  }
 
-  /* ---------- Ações sobre os dados ---------- */
+  let toastTimer = null;
+  App.toast = (msg) => {
+    toastEl.textContent = msg; toastEl.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2600);
+  };
+
+  /* ---------- Atalhos de dados ---------- */
+  App.canEdit = (date) => T.inPlan(date) && date <= App.today();
   function toggleDay(date) {
-    if (!canEdit(date)) return;
-    if (state.days[date]) delete state.days[date];
+    const st = App.state;
+    if (!App.canEdit(date)) return;
+    if (st.days[date]) delete st.days[date];
     else {
-      state.days[date] = { type: T.planned(date).type, note: "" };
+      st.days[date] = { type: T.planned(date).type, note: "" };
       try { navigator.vibrate && navigator.vibrate(18); } catch (e) {}
     }
-    save(); render();
+    save(); App.render();
   }
-  function setType(date, type) {
-    if (!state.days[date] || !T.TYPES.includes(type)) return;
-    state.days[date].type = type; save(); render();
-  }
+  // Marca o dia como treinado (usado quando um treino é finalizado). Só dentro do plano.
+  App.autoCheckin = (date, name) => {
+    const st = App.state;
+    if (!App.canEdit(date) || st.days[date]) return false;
+    st.days[date] = { type: T.TYPES.includes(name) ? name : T.planned(date).type, note: "" };
+    return true;
+  };
 
-  /* ---------- Telas ---------- */
+  /* ---------- Telas: Hoje ---------- */
   function chips(date, selected) {
     return `<div class="chips" role="group" aria-label="Tipo de treino">${T.TYPES.map((t) =>
       `<button type="button" class="chip" data-act="type" data-date="${date}" data-type="${esc(t)}" aria-pressed="${t === selected}">${esc(t)}</button>`).join("")}</div>`;
   }
+  App.chips = chips;
+
+  function workoutOf(date) { return App.state.workouts.filter((w) => w.date === date); }
 
   function todayCard(S, t) {
+    const st = App.state, p = T.planned(t);
     if (!S.started) {
       const n = S.daysToStart;
       return `<section class="card"><p class="label">O plano começa em</p>
         <p class="big">${n} <small>${n === 1 ? "dia" : "dias"}</small></p>
-        <p class="muted" style="margin-top:8px">${longDate(T.PLAN_START)} de 2027 · ${esc(T.planned(T.PLAN_START).name)}</p></section>`;
+        <p class="muted" style="margin-top:8px">${longDate(T.PLAN_START)} de 2027 · ${esc(T.planned(T.PLAN_START).name)}</p>
+        ${App.isTest() ? "" : `<button type="button" class="btn secondary" data-act="test-on">Testar o site agora (modo teste)</button>
+        <p class="muted small" style="margin-top:8px">O modo teste simula o plano já em andamento, com dados separados dos reais.</p>`}</section>`;
     }
     if (S.ended) {
       return `<section class="card"><p class="label">Plano encerrado</p>
         <p class="big">${S.done} <small>de ${S.targetTotal} treinos</small></p>
         <p class="muted" style="margin-top:8px">Média final de ${num1(S.avg)} treinos por semana.</p></section>`;
     }
-    const p = T.planned(t), e = state.days[t];
+    const e = st.days[t], ws = workoutOf(t);
+    const logged = ws.length
+      ? `<button type="button" class="logged" data-act="wk-detail" data-id="${esc(ws[ws.length - 1].id)}">${CHECK}<span>Treino registrado · ${T.workoutStats(ws[ws.length - 1]).sets} séries</span><i>ver</i></button>` : "";
     return `<section class="card"><p class="label">Treino planejado</p>
       <h2>${esc(p.name)}</h2><p class="muted small" style="margin-top:2px">${esc(p.time)}</p>
+      ${logged}
       ${e
         ? `<div class="done-state">${CHECK} Treino feito</div>${chips(t, e.type)}
            <button type="button" class="link" data-act="toggle" data-date="${t}">Desfazer</button>`
         : `<button type="button" class="btn primary" data-act="toggle" data-date="${t}">${CHECK} Marcar treino de hoje</button>`}
+      ${!st.active ? `<button type="button" class="btn secondary" data-act="wk-start" data-name="${esc(p.gym ? p.type : "")}">Iniciar treino com registro de séries</button>` : ""}
       </section>`;
   }
 
+  function activeCard() {
+    const a = App.state.active;
+    if (!a) return "";
+    return `<section class="card live"><p class="label">Treino em andamento</p>
+      <div class="row"><div><h2>${esc(a.name)}</h2><p class="muted small"><span class="wk-time">${clock(Math.floor((Date.now() - a.startedAt) / 1000))}</span> · ${a.exercises.length} ${a.exercises.length === 1 ? "exercício" : "exercícios"}</p></div>
+      <button type="button" class="btn-sm primary" data-act="wk-open">Continuar</button></div></section>`;
+  }
+
   function weekCard(S, t) {
-    const W = T.weekFor(state, t);
+    const W = T.weekFor(App.state, t);
     const goal = S.goal;
     const hit = W.count >= goal;
     const msg = !S.started ? "Primeira semana do plano" : hit ? "Meta da semana batida" : `Faltam ${goal - W.count} para a meta da semana`;
     return `<section class="card"><div class="row"><p class="label" style="margin:0">Esta semana</p>
         <b>${W.count}<span class="muted">/${goal}</span></b></div>
       <div class="week">${W.days.map((d) => {
-        const off = !canEdit(d.date);
+        const off = !App.canEdit(d.date);
         const dt = T.parse(d.date);
         return `<button type="button" class="day${d.done ? " done" : ""}${d.today ? " today" : ""}" data-act="open" data-date="${d.date}" ${off ? "disabled" : ""}
           aria-label="${esc(longDate(d.date))}${d.done ? ", treino feito" : ""}">
@@ -118,13 +219,28 @@
       </div></section>`;
   }
 
-  function viewHoje(S) {
-    const t = today();
-    return `<header class="top"><p class="eyebrow">${esc(longDate(t))}</p><h1>Hoje</h1></header>${todayCard(S, t)}${weekCard(S, t)}${yearCard(S)}`;
+  function dietCard(t) {
+    const m = T.mealsSummary(App.state, t);
+    const hasPlan = !!App.state.diet;
+    return `<section class="card"><div class="row"><div><p class="label">Dieta de hoje</p>
+      <h2>${m.logged} de ${m.total} <span class="muted" style="font-weight:600">refeições registradas</span></h2>
+      ${hasPlan ? "" : '<p class="muted small" style="margin-top:4px">Envie o PDF do seu plano na aba Dieta.</p>'}</div>
+      <button type="button" class="btn-sm" data-act="tab" data-tab="dieta">Abrir</button></div>
+      <div class="bar"><i style="width:${m.total ? (m.logged / m.total) * 100 : 0}%"></i></div></section>`;
   }
 
+  App.views.hoje = (S) => {
+    const t = App.today();
+    return `<header class="top"><p class="eyebrow">${esc(longDate(t))}</p><h1>Hoje</h1></header>${activeCard()}${todayCard(S, t)}${weekCard(S, t)}${dietCard(t)}${yearCard(S)}`;
+  };
+
+  /* ---------- Telas: Progresso (calendário + estatísticas) ---------- */
+  let cal = { y: 2027, m: 0 };
+  const anchor = () => { const t = App.today(); return t < T.PLAN_START ? T.PLAN_START : t > T.PLAN_END ? T.PLAN_END : t; };
+  cal.m = T.parse(anchor()).getMonth();
+
   function viewCalendario(S) {
-    const t = today();
+    const t = App.today(), st = App.state;
     const first = `${cal.y}-${String(cal.m + 1).padStart(2, "0")}-01`;
     const lead = T.dow(first);
     const days = new Date(cal.y, cal.m + 1, 0).getDate();
@@ -132,39 +248,37 @@
     for (let i = 0; i < lead; i++) cells += '<span class="blank"></span>';
     for (let d = 1; d <= days; d++) {
       const date = `${cal.y}-${String(cal.m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-      const done = !!state.days[date] && date <= t && T.inPlan(date);
+      const done = !!st.days[date] && date <= t && T.inPlan(date);
       if (done) count++;
       const out = !T.inPlan(date), future = date > t;
       const cls = ["cell", out ? "out" : "", !out && future ? "future" : "", done ? "done" : "", date === t ? "today" : ""].join(" ").replace(/\s+/g, " ").trim();
-      cells += `<button type="button" class="${cls}" data-act="open" data-date="${date}" ${canEdit(date) ? "" : "disabled"}
+      cells += `<button type="button" class="${cls}" data-act="open" data-date="${date}" ${App.canEdit(date) ? "" : "disabled"}
         aria-label="${esc(longDate(date))}${done ? ", treino feito" : ""}">${d}</button>`;
     }
-    const prevOff = cal.m === 0, nextOff = cal.m === 11;
-    return `<header class="top"><p class="eyebrow">Toque em um dia para registrar</p><h1>Calendário</h1></header>
-      <section class="card"><div class="cal-head">
-        <button type="button" class="icon-btn" data-act="cal" data-dir="-1" aria-label="Mês anterior" ${prevOff ? "disabled" : ""}><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    return `<section class="card"><div class="cal-head">
+        <button type="button" class="icon-btn" data-act="cal" data-dir="-1" aria-label="Mês anterior" ${cal.m === 0 ? "disabled" : ""}><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
         <div style="text-align:center"><h2>${MONTHS[cal.m]} de ${cal.y}</h2><p class="muted small">${count} ${count === 1 ? "treino" : "treinos"} no mês</p></div>
-        <button type="button" class="icon-btn" data-act="cal" data-dir="1" aria-label="Próximo mês" ${nextOff ? "disabled" : ""}><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button type="button" class="icon-btn" data-act="cal" data-dir="1" aria-label="Próximo mês" ${cal.m === 11 ? "disabled" : ""}><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
       </div>
       <div class="cal">${WD_LETTER.map((l) => `<span class="wd">${l}</span>`).join("")}${cells}</div></section>
-      <p class="muted small" style="padding:0 4px">O plano vai de ${shortDate(T.PLAN_START)}/2027 a ${shortDate(T.PLAN_END)}/2027. Dias futuros ficam bloqueados.</p>`;
+      <p class="muted small" style="padding:0 4px">Toque em um dia para registrar. O plano vai de ${shortDate(T.PLAN_START)}/2027 a ${shortDate(T.PLAN_END)}/2027; dias futuros ficam bloqueados.</p>`;
   }
 
   function chartSvg(S) {
     const bw = 12, gap = 4, left = 22, top = 8, h = 120;
-    const W = left + S.weeks.length * (bw + gap), H = top + h + 20;
+    const W = left + S.weeks.length * (bw + gap), H2 = top + h + 20;
     const y = (v) => top + h - (v / 7) * h;
     let bars = "";
     S.weeks.forEach((w, i) => {
       const x = left + i * (bw + gap);
       const cur = w.started && !w.complete;
       const cls = !w.started ? "fut" : w.hit ? "hit" : cur ? "cur" : "b";
-      const val = w.started ? w.count : 0;
-      bars += `<rect class="${cls}" x="${x}" y="${y(Math.max(val, !w.started ? 0.35 : 0.12))}" width="${bw}" height="${top + h - y(Math.max(val, !w.started ? 0.35 : 0.12))}" rx="3"><title>Semana ${i + 1}: ${w.started ? w.count : 0} treinos</title></rect>`;
-      if (i === 0 || (i + 1) % 10 === 0) bars += `<text x="${x + bw / 2}" y="${H - 4}" text-anchor="middle">${i + 1}</text>`;
+      const val = Math.max(w.started ? w.count : 0, !w.started ? 0.35 : 0.12);
+      bars += `<rect class="${cls}" x="${x}" y="${y(val)}" width="${bw}" height="${top + h - y(val)}" rx="3"><title>Semana ${i + 1}: ${w.started ? w.count : 0} treinos</title></rect>`;
+      if (i === 0 || (i + 1) % 10 === 0) bars += `<text x="${x + bw / 2}" y="${H2 - 4}" text-anchor="middle">${i + 1}</text>`;
     });
     const gy = y(S.goal);
-    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Treinos por semana">
+    return `<svg class="chart" viewBox="0 0 ${W} ${H2}" role="img" aria-label="Treinos por semana">
       ${[0, 7].map((v) => `<text x="0" y="${y(v) + 4}">${v}</text>`).join("")}
       <line class="goal" x1="${left}" x2="${W}" y1="${gy}" y2="${gy}"/>${bars}</svg>`;
   }
@@ -173,16 +287,15 @@
     const pct = S.targetTotal ? Math.round((S.done / S.targetTotal) * 100) : 0;
     const typeEntries = Object.entries(S.byType).sort((a, b) => b[1] - a[1]);
     const maxType = typeEntries.length ? typeEntries[0][1] : 1;
-    const needTxt = !S.started ? "—" : S.ended ? "—" : num1(S.needPerWeek);
+    const needTxt = !S.started || S.ended ? "—" : num1(S.needPerWeek);
     const projCls = S.projection === null ? "" : S.projection >= S.targetTotal ? "pos" : "neg";
+    const W = T.workoutTotals(App.state);
     const monthRows = S.months.map((m) => {
       if (!m) return "";
       const p = m.target ? Math.min(100, (m.count / m.target) * 100) : 0;
-      const ahead = m.start <= S.asOf;
-      return `<div class="mrow"><span>${MONTHS[m.m].slice(0, 3)}</span><div class="bar${m.count >= Math.round(m.target) && ahead ? " good" : ""}"><i style="width:${p}%"></i></div><b>${m.count}<span class="muted"> / ${num0(m.target)}</span></b></div>`;
+      return `<div class="mrow"><span>${MONTHS[m.m].slice(0, 3)}</span><div class="bar${m.count >= Math.round(m.target) && m.start <= S.asOf ? " good" : ""}"><i style="width:${p}%"></i></div><b>${m.count}<span class="muted"> / ${num0(m.target)}</span></b></div>`;
     }).join("");
-    return `<header class="top"><p class="eyebrow">Meta: ${S.goal} treinos por semana</p><h1>Estatísticas</h1></header>
-      <section class="card"><p class="label">Total no ano</p>
+    return `<section class="card"><p class="label">Total no ano · meta ${S.goal} por semana</p>
         <p class="big">${S.done} <small>/ ${S.targetTotal} · ${pct}%</small></p>
         <div class="bar"><i style="width:${Math.min(100, pct)}%"></i></div>
         <div class="tiles">
@@ -190,6 +303,10 @@
           <div class="tile"><b class="${projCls}">${S.projection === null ? "—" : S.projection}</b><span>projeção para o fim do plano</span></div>
           <div class="tile"><b>${needTxt}</b><span>por semana para fechar a meta</span></div>
         </div></section>
+      <section class="card"><p class="label">Treinos com séries registradas</p>
+        <div class="tiles"><div class="tile"><b>${W.count}</b><span>treinos</span></div>
+        <div class="tile"><b>${W.volume >= 10000 ? num1(W.volume / 1000) + " t" : num0(W.volume) + " kg"}</b><span>volume total</span></div>
+        <div class="tile"><b>${W.sets}</b><span>séries</span></div></div></section>
       <section class="card"><p class="label">Semanas</p>
         <div class="tiles two" style="margin-top:0">
           <div class="tile"><b>${S.hitWeeks}</b><span>semanas com meta batida</span></div>
@@ -204,94 +321,147 @@
         : '<p class="muted small">Registre treinos para ver a divisão por tipo.</p>'}</section>`;
   }
 
-  function viewAjustes(S) {
-    const total = Object.keys(state.days).length;
+  App.views.progresso = (S) => `<header class="top"><p class="eyebrow">Meta: ${S.goal} treinos por semana</p><h1>Progresso</h1></header>
+    <div class="seg" role="tablist" aria-label="Seção">
+      <button type="button" role="tab" data-act="prog" data-prog="calendario" aria-selected="${App.ui.prog === "calendario"}">Calendário</button>
+      <button type="button" role="tab" data-act="prog" data-prog="estatisticas" aria-selected="${App.ui.prog === "estatisticas"}">Estatísticas</button></div>
+    ${App.ui.prog === "calendario" ? viewCalendario(S) : viewEstatisticas(S)}`;
+
+  /* ---------- Telas: Ajustes ---------- */
+  App.views.ajustes = (S) => {
+    const st = App.state;
+    const total = Object.keys(st.days).length, nw = st.workouts.length;
+    const test = App.isTest();
     return `<header class="top"><p class="eyebrow">Preferências e backup</p><h1>Ajustes</h1></header>
       <section class="card"><p class="label">Meta semanal</p>
         <div class="row"><div><h2>${S.goal} treinos por semana</h2><p class="muted small">Total do plano: ${S.targetTotal} treinos</p></div>
         <div class="stepper"><button type="button" class="icon-btn" data-act="goal" data-dir="-1" aria-label="Diminuir meta" ${S.goal <= 1 ? "disabled" : ""}>−</button>
         <button type="button" class="icon-btn" data-act="goal" data-dir="1" aria-label="Aumentar meta" ${S.goal >= 7 ? "disabled" : ""}>+</button></div></div></section>
+      <section class="card"><p class="label">Descanso entre séries</p>
+        <div class="row"><div><h2>${st.restSec >= 60 ? Math.floor(st.restSec / 60) + "min" + (st.restSec % 60 ? " " + (st.restSec % 60) + "s" : "") : st.restSec + "s"}</h2><p class="muted small">O cronômetro dispara ao concluir uma série</p></div>
+        <div class="stepper"><button type="button" class="icon-btn" data-act="rest-step" data-dir="-1" aria-label="Diminuir descanso" ${st.restSec <= 15 ? "disabled" : ""}>−</button>
+        <button type="button" class="icon-btn" data-act="rest-step" data-dir="1" aria-label="Aumentar descanso" ${st.restSec >= 600 ? "disabled" : ""}>+</button></div></div></section>
+      <section class="card"><p class="label">Modo teste</p>
+        ${App.meta.teste
+          ? `<p class="muted small">Ligado: o site simula o plano em andamento e guarda tudo em um espaço separado dos dados reais.</p>
+             <label class="field"><span>Hoje simulado</span><input type="date" data-change="test-date" value="${App.meta.hoje}" min="${T.PLAN_START}" max="${T.PLAN_END}"></label>
+             <button type="button" class="btn secondary" data-act="test-off">Desligar modo teste</button>`
+          : demoParam ? `<p class="muted small">Você abriu o site com ?hoje=${demoParam}. Tire isso do endereço para voltar aos dados reais.</p>`
+          : `<p class="muted small">Antes de 10/01/2027, use para experimentar tudo: check-in, treinos, dieta. Os dados de teste ficam separados e não contam nas estatísticas reais.</p>
+             <button type="button" class="btn secondary" data-act="test-on">Ligar modo teste</button>`}</section>
       <section class="card"><p class="label">Backup dos dados</p>
-        <p class="muted small">Seus treinos ficam salvos <b>neste aparelho e navegador</b>. Se limpar os dados do navegador ou trocar de celular, eles somem. Exporte um backup de vez em quando.</p>
-        <button type="button" class="btn secondary" data-act="export">Exportar backup (${total} ${total === 1 ? "treino" : "treinos"})</button>
+        <p class="muted small">Seus dados ficam salvos <b>neste aparelho e navegador</b>. Se limpar os dados do navegador ou trocar de celular, eles somem. Exporte um backup de vez em quando.</p>
+        <button type="button" class="btn secondary" data-act="export">Exportar backup (${total} check-ins · ${nw} treinos)</button>
         <button type="button" class="btn secondary" data-act="import">Importar backup</button></section>
       <section class="card"><p class="label">Zona de perigo</p>
-        <button type="button" class="btn danger" data-act="reset" style="margin-top:0">Apagar todos os treinos</button></section>
+        <button type="button" class="btn danger" data-act="reset" style="margin-top:0">${test ? "Apagar dados de teste" : "Apagar tudo (treinos, refeições e plano)"}</button></section>
       <p class="muted small" style="padding:0 4px">Plano: ${shortDate(T.PLAN_START)}/2027 a ${shortDate(T.PLAN_END)}/2027 · semana de domingo a sábado.</p>`;
-  }
+  };
 
-  /* ---------- Folha de edição de um dia ---------- */
-  function renderSheet() {
-    if (!sheetDate) { sheet.hidden = true; sheet.innerHTML = ""; return; }
-    const date = sheetDate, e = state.days[date], p = T.planned(date);
-    sheet.hidden = false;
-    sheet.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="${esc(longDate(date))}">
-      <div class="grab"></div>
-      <p class="eyebrow">${esc(longDate(date))}</p><h2>${esc(p.name)}</h2><p class="muted small" style="margin-top:2px">${esc(p.time)}</p>
+  /* ---------- Janela de um dia (check-in manual) ---------- */
+  function daySheet(date) {
+    const e = App.state.days[date], p = T.planned(date);
+    return `<p class="eyebrow">${esc(longDate(date))}</p><h2>${esc(p.name)}</h2><p class="muted small" style="margin-top:2px">${esc(p.time)}</p>
       ${e
         ? `<div class="done-state">${CHECK} Treino feito</div>${chips(date, e.type)}
-           <textarea data-note="${date}" maxlength="500" placeholder="Anotação (opcional)" aria-label="Anotação do treino">${esc(e.note)}</textarea>
+           <textarea data-input="day-note" data-date="${date}" maxlength="500" placeholder="Anotação (opcional)" aria-label="Anotação do treino">${esc(e.note)}</textarea>
            <button type="button" class="btn secondary" data-act="toggle" data-date="${date}">Remover treino deste dia</button>`
         : `<button type="button" class="btn primary" data-act="toggle" data-date="${date}">${CHECK} Marcar treino neste dia</button>`}
-      <button type="button" class="link" data-act="close">Fechar</button></div>`;
+      <button type="button" class="link" data-act="close">Fechar</button>`;
   }
 
   /* ---------- Render ---------- */
+  const pad2 = (n) => String(n).padStart(2, "0");
+  function clock(sec) {
+    sec = Math.max(0, sec);
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return h ? `${h}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`;
+  }
+  App.clock = clock;
+  App.fmtDur = (sec) => { const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return h ? `${h}h ${pad2(m)}min` : `${m} min`; };
+
   function renderBanner() {
-    const msgs = [];
-    if (demo) msgs.push(`Modo demonstração: hoje = ${demo.split("-").reverse().join("/")}. Os dados daqui são separados dos reais.`);
-    if (!storageOk) msgs.push("Não foi possível salvar neste navegador: os treinos não serão guardados.");
-    banner.hidden = msgs.length === 0;
+    const parts = [];
+    let btn = "";
+    if (demoParam) parts.push(`Modo demonstração: hoje = ${brDate(demoParam)}. Dados separados dos reais.`);
+    else if (App.meta.teste) { parts.push(`Modo teste · hoje simulado: ${brDate(App.meta.hoje)}. Dados separados dos reais.`); btn = ' <button type="button" class="link-inline" data-act="test-off">Sair</button>'; }
+    if (!storageOk) parts.push("Não foi possível salvar neste navegador: os dados não serão guardados.");
+    banner.hidden = parts.length === 0;
     banner.className = "banner" + (storageOk ? " info" : "");
-    banner.textContent = msgs.join(" ");
+    banner.innerHTML = esc(parts.join(" ")) + btn;
   }
 
-  function render() {
-    const S = T.stats(state, today());
-    view.innerHTML = { hoje: viewHoje, calendario: viewCalendario, estatisticas: viewEstatisticas, ajustes: viewAjustes }[tab](S);
+  function renderTabs() {
     document.querySelectorAll("#tabs button").forEach((b) => {
-      if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+      if (b.dataset.tab === App.ui.tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     });
-    renderBanner();
-    renderSheet();
+    const a = App.state.active;
+    const bar = $("wbar");
+    bar.hidden = !(a && !App.ui.workoutOpen);
+    if (!bar.hidden) bar.innerHTML = `<button type="button" data-act="wk-open"><span class="pulse"></span><b>${esc(a.name)}</b><span class="wk-time">${clock(Math.floor((Date.now() - a.startedAt) / 1000))}</span><i>Retomar</i></button>`;
   }
+
+  App.render = function () {
+    const S = T.stats(App.state, App.today());
+    const fn = App.views[App.ui.tab];
+    view.innerHTML = fn ? fn(S) : "";
+    renderTabs(); renderBanner(); renderSheet();
+    if (App.renderWorkout) App.renderWorkout();
+    document.body.classList.toggle("locked", App.ui.workoutOpen || !!App.ui.sheet);
+  };
 
   /* ---------- Eventos ---------- */
-  document.addEventListener("click", (ev) => {
-    if (ev.target === sheet) { sheetDate = null; renderSheet(); return; }
-    const el = ev.target.closest("[data-act]");
-    if (!el) return;
-    const act = el.dataset.act, date = el.dataset.date;
-    switch (act) {
-      case "tab": tab = el.dataset.tab; history.replaceState(null, "", "#" + tab); render(); window.scrollTo(0, 0); break;
-      case "toggle": toggleDay(date); break;
-      case "type": setType(date, el.dataset.type); break;
-      case "open": if (canEdit(date)) { sheetDate = date; renderSheet(); } break;
-      case "close": sheetDate = null; renderSheet(); break;
-      case "cal": cal.m = Math.min(11, Math.max(0, cal.m + Number(el.dataset.dir))); render(); break;
-      case "goal": state.goal = T.clampGoal(state.goal + Number(el.dataset.dir)); save(); render(); break;
-      case "export": exportBackup(); break;
-      case "import": $("importFile").click(); break;
-      case "reset":
-        if (confirm("Apagar TODOS os treinos registrados? Isso não pode ser desfeito.")) { state = T.normalizeState({ goal: state.goal }); save(); render(); }
-        break;
-    }
-  });
-  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && sheetDate) { sheetDate = null; renderSheet(); } });
-  document.addEventListener("input", (ev) => {
-    const ta = ev.target.closest("textarea[data-note]");
-    if (ta && state.days[ta.dataset.note]) { state.days[ta.dataset.note].note = ta.value.slice(0, 500); save(); }
-  });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && !sheetDate) render(); }); // virou o dia?
+  const A = App.actions;
+  A.tab = (el) => {
+    App.ui.tab = TABS.includes(el.dataset.tab) ? el.dataset.tab : "hoje";
+    history.replaceState(history.state, "", "#" + App.ui.tab);
+    App.render(); window.scrollTo(0, 0);
+  };
+  A.prog = (el) => { App.ui.prog = el.dataset.prog; App.render(); };
+  A.toggle = (el) => toggleDay(el.dataset.date);
+  A.type = (el) => {
+    const e = App.state.days[el.dataset.date];
+    if (e && T.TYPES.includes(el.dataset.type)) { e.type = el.dataset.type; save(); App.render(); }
+  };
+  A.open = (el) => { const d = el.dataset.date; if (App.canEdit(d)) App.openSheet(() => daySheet(d)); };
+  A.close = () => App.closeSheet();
+  A.cal = (el) => { cal.m = Math.min(11, Math.max(0, cal.m + Number(el.dataset.dir))); App.render(); };
+  A.goal = (el) => { App.state.goal = T.clampGoal(App.state.goal + Number(el.dataset.dir)); save(); App.render(); };
+  A["rest-step"] = (el) => { App.state.restSec = Math.min(600, Math.max(15, App.state.restSec + 15 * Number(el.dataset.dir))); save(); App.render(); };
 
-  function exportBackup() {
-    const data = JSON.stringify({ app: "treinos-2027", version: 1, exportedAt: new Date().toISOString(), goal: state.goal, days: state.days }, null, 2);
+  function switchMode(meta) {
+    flush();
+    App.meta = meta;
+    try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (e) { storageOk = false; }
+    App.state = load();
+    App.ui.workoutOpen = false; App.ui.sheet = null;
+    cal.m = T.parse(anchor()).getMonth();
+    App.ui.tab = "hoje"; history.replaceState(history.state, "", "#hoje");
+    App.render(); window.scrollTo(0, 0);
+  }
+  A["test-on"] = () => switchMode({ teste: true, hoje: App.meta.hoje || T.PLAN_START });
+  A["test-off"] = () => switchMode({ teste: false, hoje: App.meta.hoje });
+  App.changes["test-date"] = (el) => {
+    if (T.isValidDate(el.value) && T.inPlan(el.value)) { flush(); App.meta = { teste: true, hoje: el.value }; try { localStorage.setItem(META_KEY, JSON.stringify(App.meta)); } catch (e) {} cal.m = T.parse(anchor()).getMonth(); App.render(); }
+  };
+
+  A.reset = () => {
+    const msg = App.isTest() ? "Apagar todos os dados de teste?" : "Apagar TODOS os treinos, refeições e o plano alimentar? Isso não pode ser desfeito.";
+    if (!confirm(msg)) return;
+    App.state = T.normalizeState({ goal: App.state.goal, restSec: App.state.restSec, customExercises: App.state.customExercises });
+    App.pdfStore.del(); save(); App.render();
+  };
+
+  A.export = () => {
+    const st = App.state;
+    const data = JSON.stringify({ app: "treinos-2027", version: 2, exportedAt: new Date().toISOString(), ...st }, null, 2);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
     a.download = `treinos-2027-backup-${T.fmt(new Date())}.json`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }
+  };
+  A.import = () => $("importFile").click();
   $("importFile").addEventListener("change", (ev) => {
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = "";
@@ -300,12 +470,39 @@
     r.onload = () => {
       try {
         const next = T.normalizeState(JSON.parse(String(r.result)));
-        const n = Object.keys(next.days).length;
-        if (confirm(`Substituir os dados atuais por ${n} ${n === 1 ? "treino" : "treinos"} deste arquivo?`)) { state = next; save(); render(); }
+        const n = Object.keys(next.days).length, nw = next.workouts.length;
+        if (confirm(`Substituir os dados atuais por ${n} check-ins e ${nw} treinos registrados deste arquivo?`)) { App.state = next; save(); App.render(); App.toast("Backup importado"); }
       } catch (e) { alert("Não consegui ler esse arquivo. Use um backup exportado por este site."); }
     };
     r.readAsText(file);
   });
 
-  render();
+  App.inputs["day-note"] = (el) => { const e = App.state.days[el.dataset.date]; if (e) { e.note = el.value.slice(0, 500); App.saveSoon(); } };
+
+  document.addEventListener("click", (ev) => {
+    if (ev.target === sheetEl) { App.closeSheet(); return; }
+    const el = ev.target.closest("[data-act]");
+    if (!el) return;
+    const fn = A[el.dataset.act];
+    if (fn) fn(el, ev);
+  });
+  document.addEventListener("input", (ev) => {
+    const el = ev.target.closest("[data-input]");
+    if (el && App.inputs[el.dataset.input]) App.inputs[el.dataset.input](el, ev);
+  });
+  document.addEventListener("change", (ev) => {
+    const el = ev.target.closest("[data-change]");
+    if (el && App.changes[el.dataset.change]) App.changes[el.dataset.change](el, ev);
+  });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") App.closeTopLayer(false); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !App.ui.sheet) App.render(); }); // virou o dia?
+
+  App.start = function () {
+    App.state = load();
+    const h = location.hash.slice(1);
+    App.ui.tab = TABS.includes(h) ? h : h === "calendario" || h === "estatisticas" ? "progresso" : "hoje";
+    if (h === "estatisticas") App.ui.prog = "estatisticas";
+    App.render();
+    if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {});
+  };
 })();
