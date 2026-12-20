@@ -25,7 +25,12 @@
     { name: "Cardio · HYROX", type: "HYROX", time: "10h · Riven Fitness ou Bodytech", gym: false },
   ];
 
-  const GYM_TYPES = [...new Set(SCHEDULE.filter((x) => x.gym).map((x) => x.type))]; // os 4 treinos de academia (nome editável)
+  const GYM_TYPES = [...new Set(SCHEDULE.filter((x) => x.gym).map((x) => x.type))]; // os 4 treinos de academia que já vêm prontos (nome editável)
+  const REST = "Descanso";
+  const DEFAULT_PLAN = { name: "Treinos 2027", start: PLAN_START, end: PLAN_END };
+  const DEFAULT_SCHEDULE = SCHEDULE.map((x) => ({ type: x.type, time: x.time, desc: x.name.includes("ou futebol") ? "HYROX ou futebol" : "" }));
+  const PREF_DEFAULTS = { vibrate: true, wakeLock: true, autoRest: true, showCalories: true, backupDays: 30 };
+  const HIDE_KEYS = ["hoje.semana", "hoje.dieta", "hoje.metas", "hoje.ano", "stats.total", "stats.treinos", "stats.semanas", "stats.meses", "stats.tipos"];
   const SET_TYPES = ["n", "w", "f", "d"]; // normal, aquecimento, falha, drop
   const MEAL_STATUS = ["sim", "parcial", "nao", "livre"];
   const EX_GROUPS = ["Peito", "Costas", "Ombro", "Bíceps", "Tríceps", "Perna", "Core", "Outro"];
@@ -55,8 +60,20 @@
   const dow = (s) => parse(s).getDay();
   const minStr = (a, b) => (a < b ? a : b);
   const maxStr = (a, b) => (a > b ? a : b);
-  const planned = (s) => SCHEDULE[dow(s)];
-  const inPlan = (s) => s >= PLAN_START && s <= PLAN_END;
+  let CUR = null; // o app informa o estado atual com use(); nos testes o estado é passado explicitamente
+  const use = (st) => { CUR = st; };
+  const cur = (st) => st || CUR || { plan: DEFAULT_PLAN, schedule: DEFAULT_SCHEDULE, customRoutines: [], routineNames: {} };
+  const planOf = (st) => cur(st).plan || DEFAULT_PLAN;
+  const gymTypes = (st) => GYM_TYPES.concat((cur(st).customRoutines || []).map((r) => r.key));
+  const allTypes = (st) => gymTypes(st).concat(CARDIO_KINDS);
+  const isType = (t, st) => allTypes(st).includes(t);
+  const inPlan = (s, st) => { const p = planOf(st); return s >= p.start && s <= p.end; };
+  function planned(s, st) {
+    const state = cur(st), d = (state.schedule || DEFAULT_SCHEDULE)[dow(s)] || DEFAULT_SCHEDULE[dow(s)];
+    const gym = gymTypes(state).includes(d.type), rest = d.type === REST;
+    return { type: d.type, gym, rest, time: d.time || "", desc: d.desc || "",
+      name: rest ? "Descanso" : gym ? "Academia · " + label(state, d.type) : "Cardio · " + (d.desc || (d.type === "Outro" ? "Atividade" : d.type)) };
+  }
   const clampGoal = (g) => {
     const n = Math.round(Number(g));
     return Number.isFinite(n) ? Math.min(7, Math.max(1, n)) : DEFAULT_GOAL;
@@ -89,13 +106,14 @@
     }
     return out;
   }
-  function normalizeWorkout(w) {
+  function normalizeWorkout(w, gym) {
+    gym = gym || GYM_TYPES;
     if (!w || typeof w !== "object" || !isValidDate(w.date)) return null;
     const started = Number(w.startedAt);
     const ended = w.endedAt === null || w.endedAt === undefined ? null : Number(w.endedAt);
     return {
       id: str(w.id, 40) || "w" + Math.abs(Math.round(utc(w.date) / 1000)),
-      date: w.date, name: str(w.name, 60).trim() || "Treino", routine: GYM_TYPES.includes(w.routine) ? w.routine : "",
+      date: w.date, name: str(w.name, 60).trim() || "Treino", routine: gym.includes(w.routine) ? w.routine : "",
       startedAt: Number.isFinite(started) ? started : 0,
       endedAt: Number.isFinite(ended) ? ended : null,
       exercises: normalizeExercises(w.exercises),
@@ -152,20 +170,59 @@
   }
 
   const NAME_MAX = 40;
-  // Nome já usado por outro treino da academia, por um tipo de cardio ou por qualquer tipo fixo?
-  function nameTaken(names, key, name) {
+  // Nome já usado por outro treino da academia (embutido ou próprio) ou por um tipo de cardio?
+  function nameTaken(names, key, name, customs) {
     const low = name.toLowerCase();
-    if (TYPES.some((t) => !GYM_TYPES.includes(t) && t.toLowerCase() === low)) return true;
-    return GYM_TYPES.some((g) => g !== key && (names[g] || g).toLowerCase() === low);
+    if (CARDIO_KINDS.some((k) => k.toLowerCase() === low)) return true;
+    if (GYM_TYPES.some((g) => g !== key && ((names && names[g]) || g).toLowerCase() === low)) return true;
+    return (customs || []).some((r) => r.key !== key && r.name.toLowerCase() === low);
   }
-  function normalizeRoutineNames(raw) {
+  function normalizeRoutineNames(raw, customs) {
     const out = {};
     if (!raw || typeof raw !== "object") return out;
     for (const key of GYM_TYPES) {
       const v = typeof raw[key] === "string" ? raw[key].replace(/\s+/g, " ").trim().slice(0, NAME_MAX) : "";
-      if (v && v !== key && !nameTaken(out, key, v)) out[key] = v;
+      if (v && v !== key && !nameTaken(out, key, v, customs)) out[key] = v;
     }
     return out;
+  }
+  function normalizeRoutines(list) {
+    const out = [], seen = new Set();
+    for (const r of Array.isArray(list) ? list.slice(0, 30) : []) {
+      const key = str(r && r.key, 24), name = str(r && r.name, NAME_MAX).replace(/\s+/g, " ").trim();
+      if (!/^r-[a-z0-9]{3,20}$/.test(key) || !name || seen.has(key) || nameTaken({}, key, name, out)) continue;
+      seen.add(key); out.push({ key, name });
+    }
+    return out;
+  }
+  function normalizeSchedule(raw, types) {
+    return DEFAULT_SCHEDULE.map((d, i) => {
+      const r = Array.isArray(raw) && raw[i] && typeof raw[i] === "object" ? raw[i] : null;
+      if (!r || !(types.includes(r.type) || r.type === REST)) return { ...d };
+      return { type: r.type, time: str(r.time, 60).trim(), desc: str(r.desc, 40).trim() };
+    });
+  }
+  function normalizePlan(raw) {
+    const name = str(raw && raw.name, 40).replace(/\s+/g, " ").trim();
+    const ok = raw && isValidDate(raw.start) && isValidDate(raw.end) && raw.start >= MIN_DATE && raw.end <= MAX_DATE && raw.end > raw.start && diffDays(raw.start, raw.end) <= 1500;
+    return { name: name || DEFAULT_PLAN.name, start: ok ? raw.start : DEFAULT_PLAN.start, end: ok ? raw.end : DEFAULT_PLAN.end };
+  }
+  function normalizePrefs(raw) {
+    const r = raw && typeof raw === "object" ? raw : {};
+    const out = { ...PREF_DEFAULTS, hide: {} };
+    for (const k of ["vibrate", "wakeLock", "autoRest", "showCalories"]) if (typeof r[k] === "boolean") out[k] = r[k];
+    const b = num(r.backupDays, 0, 365);
+    if (b !== null) out.backupDays = Math.round(b);
+    for (const k of HIDE_KEYS) if (r.hide && r.hide[k] === true) out.hide[k] = true;
+    return out;
+  }
+  function normalizeActivities(list) {
+    const out = [];
+    for (const a of Array.isArray(list) ? list.slice(0, 40) : []) {
+      const name = str(a, 40).replace(/\s+/g, " ").trim();
+      if (name && !out.some((x) => x.toLowerCase() === name.toLowerCase())) out.push(name);
+    }
+    return out.slice(0, 20);
   }
   function normalizeFoods(list) {
     const out = [], seen = new Set();
@@ -232,8 +289,17 @@
 
   // Aceita dados de fora (backup importado, localStorage) e devolve algo seguro.
   function normalizeState(raw) {
-    const out = { goal: DEFAULT_GOAL, days: {}, workouts: [], active: null, customExercises: [], restSec: 90, meals: {}, diet: null, routineNames: {}, cardio: [], kcalGoal: null, customFoods: [], goals: [], goalLogs: {} };
+    const out = { goal: DEFAULT_GOAL, days: {}, workouts: [], active: null, customExercises: [], restSec: 90, meals: {}, diet: null, routineNames: {}, cardio: [], kcalGoal: null, customFoods: [], goals: [], goalLogs: {},
+      plan: { ...DEFAULT_PLAN }, schedule: DEFAULT_SCHEDULE.map((d) => ({ ...d })), customRoutines: [], savedActivities: [], prefs: normalizePrefs(null), lastBackup: null, backupSnooze: null };
     if (!raw || typeof raw !== "object") return out;
+    out.customRoutines = normalizeRoutines(raw.customRoutines);
+    const gym = GYM_TYPES.concat(out.customRoutines.map((r) => r.key)), types = gym.concat(CARDIO_KINDS);
+    out.plan = normalizePlan(raw.plan);
+    out.schedule = normalizeSchedule(raw.schedule, types);
+    out.savedActivities = normalizeActivities(raw.savedActivities);
+    out.prefs = normalizePrefs(raw.prefs);
+    out.backupSnooze = isValidDate(raw.backupSnooze) ? raw.backupSnooze : null;
+    out.lastBackup = typeof raw.lastBackup === "string" && !Number.isNaN(Date.parse(raw.lastBackup)) ? raw.lastBackup.slice(0, 40) : null;
     out.goal = raw.goal === undefined ? DEFAULT_GOAL : clampGoal(raw.goal);
     const days = raw.days && typeof raw.days === "object" ? raw.days : {};
     for (const k of Object.keys(days)) {
@@ -241,17 +307,17 @@
       const v = days[k];
       if (!v || typeof v !== "object") continue;
       const type = LEGACY_TYPES[v.type] || v.type;
-      const t = TYPES.includes(type) ? type : "Outro";
+      const t = types.includes(type) ? type : "Outro";
       out.days[k] = { type: t, label: t === "Outro" ? str(v.label, 40).trim() : "", note: typeof v.note === "string" ? v.note.slice(0, 500) : "" };
     }
     const seen = new Set();
     for (const w of Array.isArray(raw.workouts) ? raw.workouts.slice(0, 5000) : []) {
-      const nw = normalizeWorkout(w);
+      const nw = normalizeWorkout(w, gym);
       if (!nw || nw.endedAt === null || seen.has(nw.id)) continue;
       seen.add(nw.id); out.workouts.push(nw);
     }
     out.workouts.sort((a, b) => (a.date === b.date ? a.startedAt - b.startedAt : a.date < b.date ? -1 : 1));
-    const act = normalizeWorkout(raw.active);
+    const act = normalizeWorkout(raw.active, gym);
     if (act && act.endedAt === null) out.active = act;
     const customSeen = new Set();
     for (const e of Array.isArray(raw.customExercises) ? raw.customExercises.slice(0, 200) : []) {
@@ -263,7 +329,7 @@
     out.restSec = raw.restSec === undefined ? 90 : Math.min(600, Math.max(15, Math.round(Number(raw.restSec)) || 90));
     out.meals = normalizeMeals(raw.meals);
     out.diet = normalizeDiet(raw.diet);
-    out.routineNames = normalizeRoutineNames(raw.routineNames);
+    out.routineNames = normalizeRoutineNames(raw.routineNames, out.customRoutines);
     out.cardio = normalizeCardio(raw.cardio);
     out.customFoods = normalizeFoods(raw.customFoods);
     out.kcalGoal = num(raw.kcalGoal, 500, 8000);
@@ -275,15 +341,16 @@
   /* ---------- Estatísticas do plano (check diário) ---------- */
   function stats(state, today) {
     const goal = clampGoal(state.goal);
-    const total = diffDays(PLAN_START, PLAN_END) + 1;
-    const started = today >= PLAN_START;
-    const ended = today > PLAN_END;
-    const asOf = !started ? addDays(PLAN_START, -1) : ended ? PLAN_END : today;
-    const elapsed = started ? diffDays(PLAN_START, asOf) + 1 : 0;
+    const plan = planOf(state), PS = plan.start, PE = plan.end;
+    const total = diffDays(PS, PE) + 1;
+    const started = today >= PS;
+    const ended = today > PE;
+    const asOf = !started ? addDays(PS, -1) : ended ? PE : today;
+    const elapsed = started ? diffDays(PS, asOf) + 1 : 0;
     const remainingDays = total - elapsed;
     const targetTotal = Math.round((goal * total) / 7);
 
-    const doneDates = Object.keys(state.days).filter((k) => inPlan(k) && k <= asOf).sort();
+    const doneDates = Object.keys(state.days).filter((k) => k >= PS && k <= PE && k <= asOf).sort();
     const done = doneDates.length;
     const targetToDate = (goal * elapsed) / 7;
     const diff = done - Math.round(targetToDate);
@@ -291,10 +358,10 @@
     const projection = elapsed >= 7 ? Math.round((done / elapsed) * total) : null;
     const needPerWeek = remainingDays > 0 ? Math.max(0, (targetTotal - done) / (remainingDays / 7)) : 0;
 
-    // Semanas (domingo a sábado) do plano
+    // Semanas (domingo a sábado) do plano; a primeira e a última podem ser parciais
     const weeks = [];
-    for (let i = 0, start = PLAN_START; start <= PLAN_END; i++, start = addDays(start, 7)) {
-      const end = minStr(addDays(start, 6), PLAN_END);
+    for (let i = 0, sun = addDays(PS, -dow(PS)); sun <= PE; i++, sun = addDays(sun, 7)) {
+      const start = maxStr(sun, PS), end = minStr(addDays(sun, 6), PE);
       const days = diffDays(start, end) + 1;
       const target = (goal * days) / 7;
       const need = Math.max(1, Math.round(target));
@@ -317,17 +384,17 @@
       else if (w.complete) run = 0;
     }
 
-    // Meses
+    // Meses que o plano atravessa
     const months = [];
-    for (let m = 0; m < 12; m++) {
-      const first = `2027-${pad(m + 1)}-01`;
-      const last = fmt(new Date(2027, m + 1, 0));
-      const start = maxStr(first, PLAN_START), end = minStr(last, PLAN_END);
-      if (start > end) { months.push(null); continue; }
+    for (let y = Number(PS.slice(0, 4)), m = Number(PS.slice(5, 7)) - 1; ; m++) {
+      if (m > 11) { m = 0; y++; }
+      const first = `${y}-${pad(m + 1)}-01`;
+      if (first > PE) break;
+      const start = maxStr(first, PS), end = minStr(fmt(new Date(y, m + 1, 0)), PE);
       const days = diffDays(start, end) + 1;
       let count = 0;
       for (const k of doneDates) if (k >= start && k <= end) count++;
-      months.push({ m, start, end, days, target: (goal * days) / 7, count });
+      months.push({ y, m, start, end, days, target: (goal * days) / 7, count });
     }
 
     const byType = {};
@@ -339,7 +406,7 @@
 
     return { goal, total, targetTotal, started, ended, asOf, elapsed, remainingDays, done, targetToDate, diff, avg, projection,
       needPerWeek, weeks, hitWeeks, completedWeeks, streak, bestStreak: best, months, byType,
-      daysToStart: started ? 0 : diffDays(today, PLAN_START) };
+      daysToStart: started ? 0 : diffDays(today, PS), plan };
   }
 
   // A semana (dom–sáb) mostrada na tela "Hoje". Fora do plano, mostra a primeira/última semana.
@@ -351,7 +418,7 @@
       const date = addDays(start, i);
       const done = !!state.days[date] && date <= today;
       if (done) count++;
-      days.push({ date, inPlan: inPlan(date), future: date > today, done, today: date === today });
+      days.push({ date, inPlan: inPlan(date, state), future: date > today, done, today: date === today });
     }
     return { start, days, count };
   }
@@ -395,27 +462,58 @@
   const lastWorkoutNamed = (state, name) => state.workouts.slice().sort(byRecency).find((w) => w.name === name) || null;
 
   // Nome que aparece na tela para um dos 4 treinos da academia (ou o próprio texto, para os outros tipos)
-  const label = (state, type) => (state.routineNames && state.routineNames[type]) || type;
+  const label = (state, type) => {
+    if (state.routineNames && state.routineNames[type]) return state.routineNames[type];
+    const c = (state.customRoutines || []).find((r) => r.key === type);
+    return c ? c.name : type;
+  };
   // Último treino daquele treino da academia, mesmo que o nome tenha sido trocado depois
   function lastWorkoutFor(state, key) {
     const lbl = label(state, key);
     return state.workouts.slice().sort(byRecency).find((w) => w.routine === key || w.name === lbl || w.name === key) || null;
   }
-  // Renomeia um treino da academia. Devolve { ok, error }.
+  // Renomeia um treino da academia (embutido ou próprio). Devolve { ok, error }.
   function renameRoutine(state, key, rawName) {
-    if (!GYM_TYPES.includes(key)) return { ok: false, error: "Treino desconhecido" };
+    const custom = (state.customRoutines || []).find((r) => r.key === key);
+    if (!GYM_TYPES.includes(key) && !custom) return { ok: false, error: "Treino desconhecido" };
     const name = String(rawName || "").replace(/\s+/g, " ").trim().slice(0, NAME_MAX);
     const names = state.routineNames || (state.routineNames = {});
     const old = label(state, key);
-    if (!name || name === key) delete names[key];
+    if (custom) {
+      if (!name) return { ok: false, error: "Dê um nome ao treino" };
+      if (nameTaken(names, key, name, state.customRoutines)) return { ok: false, error: "Já existe um treino ou tipo com esse nome" };
+      custom.name = name;
+    } else if (!name || name === key) delete names[key];
     else {
-      if (nameTaken(names, key, name)) return { ok: false, error: "Já existe um treino ou tipo com esse nome" };
+      if (nameTaken(names, key, name, state.customRoutines)) return { ok: false, error: "Já existe um treino ou tipo com esse nome" };
       names[key] = name;
     }
     const now = label(state, key);
     // o histórico e o treino em andamento acompanham o novo nome
     for (const w of state.workouts.concat(state.active ? [state.active] : [])) if ((w.routine === key || w.name === old) && w.name === old) { w.name = now; w.routine = key; }
     return { ok: true, name: now };
+  }
+  // Cria um treino próprio (fica fixo na lista "Meus treinos")
+  function addRoutine(state, rawName) {
+    const name = String(rawName || "").replace(/\s+/g, " ").trim().slice(0, NAME_MAX);
+    if (!name) return { ok: false, error: "Dê um nome ao treino" };
+    const list = state.customRoutines || (state.customRoutines = []);
+    if (list.length >= 30) return { ok: false, error: "Limite de treinos próprios atingido" };
+    if (nameTaken(state.routineNames || {}, "", name, list)) return { ok: false, error: "Já existe um treino ou tipo com esse nome" };
+    let key;
+    do key = "r-" + Math.random().toString(36).slice(2, 8); while (list.some((r) => r.key === key) || key.length < 5);
+    list.push({ key, name });
+    return { ok: true, key, name };
+  }
+  // Exclui um treino próprio sem perder histórico: os dias viram "Outro" com o nome do treino
+  function deleteRoutine(state, key) {
+    const custom = (state.customRoutines || []).find((r) => r.key === key);
+    if (!custom) return { ok: false, error: "Só treinos criados por você podem ser excluídos" };
+    for (const d of Object.keys(state.days)) if (state.days[d].type === key) state.days[d] = { ...state.days[d], type: "Outro", label: custom.name };
+    for (const w of state.workouts.concat(state.active ? [state.active] : [])) if (w.routine === key) w.routine = "";
+    if (state.schedule) state.schedule = state.schedule.map((x) => (x.type === key ? { type: REST, time: "", desc: "" } : x));
+    state.customRoutines = state.customRoutines.filter((r) => r.key !== key);
+    return { ok: true, name: custom.name };
   }
   // Nome de uma atividade: "Outro" com nome escrito mostra o nome escrito
   const activityName = (state, type, custom) => (type === "Outro" && custom ? custom : label(state, type));
@@ -500,7 +598,8 @@
     return addDays(diet.prescribedAt, diet.validDays);
   }
 
-  return { MIN_DATE, GOAL_KINDS, PERIODS, AUTOS, PLAN_START, PLAN_END, DEFAULT_GOAL, TYPES, CARDIO_KINDS, GYM_TYPES, NAME_MAX, SCHEDULE, SET_TYPES, MEAL_STATUS, EX_GROUPS, DEFAULT_MEALS,
+  const plan = (st) => planOf(st);
+  return { use, plan, gymTypes, allTypes, isType, REST, DEFAULT_PLAN, DEFAULT_SCHEDULE, PREF_DEFAULTS, HIDE_KEYS, addRoutine, deleteRoutine, MIN_DATE, GOAL_KINDS, PERIODS, AUTOS, PLAN_START, PLAN_END, DEFAULT_GOAL, TYPES, CARDIO_KINDS, GYM_TYPES, NAME_MAX, SCHEDULE, SET_TYPES, MEAL_STATUS, EX_GROUPS, DEFAULT_MEALS,
     parse, fmt, isValidDate, diffDays, addDays, dow, planned, inPlan, clampGoal, slug,
     normalizeState, normalizeDiet, normalizeWorkout, stats, weekFor,
     setVolume, workoutStats, previousSets, exerciseHistory, lastWorkoutNamed, lastWorkoutFor, label, renameRoutine, cardioTotals, activityName, finishWorkout, workoutTotals,

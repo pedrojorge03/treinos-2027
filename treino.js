@@ -24,7 +24,7 @@
   function startWorkout(key, template) {
     const st = App.state;
     if (st.active) { App.toast("Já existe um treino em andamento"); App.setWorkoutOpen(true); return; }
-    const routine = T.GYM_TYPES.includes(key) ? key : (template && template.routine) || "";
+    const routine = T.gymTypes().includes(key) ? key : (template && template.routine) || "";
     const base = template || (routine ? T.lastWorkoutFor(st, routine) : null);
     const exercises = base ? base.exercises.map((e) => ({ id: e.id, name: e.name, note: "", sets: e.sets.map((s) => ({ kg: null, reps: null, type: s.type === "w" ? "w" : "n", done: false })) })) : [];
     const name = template ? template.name : routine ? App.label(routine) : "Treino";
@@ -162,8 +162,8 @@
       if (s.reps === null) s.reps = p ? p.reps : before ? before.reps : null;
       if (!(s.reps > 0)) { App.toast("Informe as repetições"); return; }
       s.done = true;
-      try { navigator.vibrate && navigator.vibrate(15); } catch (e) {}
-      startRest(App.state.restSec);
+      App.vibrate(15);
+      if (App.state.prefs.autoRest) startRest(App.state.restSec);
     } else s.done = false;
     App.save(); redraw();
   };
@@ -220,7 +220,7 @@
   }
   function pickerHtml() {
     if (pick.creating) {
-      return `<h2>Novo exercício</h2>
+      return `<h2>${pick.editId ? "Editar exercício" : "Novo exercício"}</h2>
         <label class="field"><span>Nome</span><input type="text" data-input="new-name" value="${esc(pick.newName || "")}" maxlength="80" placeholder="Ex.: Supino na máquina Smith" autocomplete="off"></label>
         <p class="label" style="margin-top:16px">Grupo muscular</p>
         <div class="chips">${EX.GROUPS.map((g) => `<button type="button" class="chip" data-act="new-group" data-group="${g}" aria-pressed="${pick.newGroup === g}">${g}</button>`).join("")}</div>
@@ -250,7 +250,13 @@
   A["new-save"] = () => {
     const name = (pick.newName || "").trim();
     if (!name) { App.toast("Dê um nome ao exercício"); return; }
-    if (allExercises().some((e) => e.name.toLowerCase() === name.toLowerCase())) { App.toast("Já existe um exercício com esse nome"); return; }
+    if (allExercises().some((e) => e.name.toLowerCase() === name.toLowerCase() && e.id !== pick.editId)) { App.toast("Já existe um exercício com esse nome"); return; }
+    if (pick.editId) {
+      const cur = App.state.customExercises.find((x) => x.id === pick.editId);
+      if (cur) { cur.name = name.slice(0, 80); cur.group = pick.newGroup; }
+      App.save(); App.closeSheet(); App.render(); App.toast("Exercício atualizado");
+      return;
+    }
     const ex = { id: "ex-c-" + T.slug(name) + "-" + Date.now().toString(36), name, group: pick.newGroup };
     App.state.customExercises.push(ex); App.save();
     if (!pick.lib) { if (pick.replace !== null) pick.sel = [ex.id]; else pick.sel.push(ex.id); }
@@ -292,7 +298,7 @@
     if (rest) {
       if (!rest.over && Date.now() >= rest.endsAt) {
         rest.over = true;
-        try { navigator.vibrate && navigator.vibrate([220, 100, 220]); } catch (e) {}
+        App.vibrate([220, 100, 220]);
         const mine = rest;
         setTimeout(() => { if (rest === mine) { rest = null; updateRest(); } }, 5000);
       }
@@ -303,7 +309,7 @@
   /* ---------- Tela ligada durante o treino ---------- */
   async function requestWake() {
     try {
-      if (!wake && "wakeLock" in navigator && !document.hidden) {
+      if (!wake && App.state.prefs.wakeLock && "wakeLock" in navigator && !document.hidden) {
         wake = await navigator.wakeLock.request("screen");
         wake.addEventListener("release", () => { wake = null; });
       }
@@ -333,9 +339,16 @@
           <p class="label" style="margin-top:16px">Últimos treinos</p>
           ${h.slice(0, 6).map((x) => `<div class="hx"><b>${App.shortDate(x.date)}</b><span>${x.sets.map((s) => `${s.kg ? fmtKg(s.kg) : "—"}×${s.reps || "—"}`).join(" · ")}</span></div>`).join("")}`
           : '<p class="muted" style="margin-top:10px">Ainda não há treinos registrados com este exercício.</p>'}
+        ${custom ? `<button type="button" class="btn secondary" data-act="ex-edit" data-id="${esc(id)}">Editar nome e grupo</button>` : ""}
         ${custom ? `<button type="button" class="btn danger" data-act="ex-delete" data-id="${esc(id)}">Excluir exercício criado por mim</button>` : ""}
         <button type="button" class="link" data-act="close">Fechar</button>`;
     });
+  };
+  A["ex-edit"] = (el) => {
+    const e = App.state.customExercises.find((x) => x.id === el.dataset.id);
+    if (!e) return;
+    pick = { q: "", group: "Todos", sel: [], creating: true, newName: e.name, newGroup: e.group, replace: null, lib: true, editId: e.id };
+    App.openSheet(pickerHtml, { tall: true });
   };
   A["ex-delete"] = (el) => {
     if (!confirm("Excluir este exercício da sua biblioteca? O histórico de treinos continua salvo.")) return;
@@ -375,12 +388,14 @@
   let rt = null;
   A["rt-edit"] = (el) => { rt = { key: el.dataset.key, value: App.label(el.dataset.key) }; App.openSheet(rtSheet); const i = document.querySelector('[data-input="rt-name"]'); if (i) { i.focus(); i.select(); } };
   function rtSheet() {
-    const custom = !!App.state.routineNames[rt.key];
-    return `<p class="eyebrow">Treino da academia</p><h2>Editar nome</h2>
+    const own = (App.state.customRoutines || []).some((r) => r.key === rt.key);
+    const renamed = !own && !!App.state.routineNames[rt.key];
+    return `<p class="eyebrow">${own ? "Treino criado por você" : "Treino da academia"}</p><h2>Editar nome</h2>
       <label class="field"><span>Nome do treino</span><input type="text" data-input="rt-name" value="${esc(rt.value)}" maxlength="${T.NAME_MAX}" autocomplete="off" aria-label="Nome do treino"></label>
-      <p class="muted small" style="margin-top:8px">Nome original: ${esc(rt.key)}. O novo nome vale em todo o site, inclusive nos treinos que você já registrou.</p>
+      <p class="muted small" style="margin-top:8px">${own ? "" : "Nome original: " + esc(rt.key) + ". "}O novo nome vale em todo o site, inclusive nos treinos que você já registrou.</p>
       <button type="button" class="btn primary" data-act="rt-save">Salvar nome</button>
-      ${custom ? '<button type="button" class="btn secondary" data-act="rt-reset">Voltar ao nome original</button>' : ""}
+      ${renamed ? '<button type="button" class="btn secondary" data-act="rt-reset">Voltar ao nome original</button>' : ""}
+      ${own ? '<button type="button" class="btn danger" data-act="rt-delete">Excluir este treino</button>' : ""}
       <button type="button" class="link" data-act="close">Cancelar</button>`;
   }
   App.inputs["rt-name"] = (el) => { rt.value = el.value; };
@@ -390,6 +405,56 @@
     App.save(); App.closeSheet(); App.render(); App.toast("Nome atualizado");
   };
   A["rt-reset"] = () => { T.renameRoutine(App.state, rt.key, ""); App.save(); App.closeSheet(); App.render(); App.toast("Nome original restaurado"); };
+
+  A["rt-delete"] = () => {
+    if (!confirm("Excluir este treino? O histórico continua salvo e os dias já marcados viram \"Outro\" com o nome dele. Se ele estava na rotina semanal, o dia vira descanso.")) return;
+    const r = T.deleteRoutine(App.state, rt.key);
+    if (!r.ok) { App.toast(r.error); return; }
+    App.save(); App.closeSheet(); App.render(); App.toast("Treino excluído");
+  };
+
+  /* ---------- Criar treino próprio ---------- */
+  const WD_SHORT = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+  let nr = null; // { name, days: [bool × 7] }
+  A["rt-new"] = () => { nr = { name: "", days: [false, false, false, false, false, false, false] }; App.openSheet(nrSheet); };
+  function nrSheet() {
+    return `<p class="eyebrow">Meus treinos</p><h2>Novo treino</h2>
+      <p class="muted small" style="margin-top:6px">Ele fica fixo na lista, aparece na escolha do treino de Hoje e começa já com a opção de registrar séries.</p>
+      <label class="field"><span>Nome do treino</span><input type="text" data-input="nr-name" value="${esc(nr.name)}" maxlength="${T.NAME_MAX}" placeholder="Ex.: Ombro e core, Full body" autocomplete="off"></label>
+      <p class="label" style="margin:18px 0 6px">Encaixar na rotina da semana (opcional)</p>
+      <div class="chips" role="group" aria-label="Dias da semana">${WD_SHORT.map((l, i) => `<button type="button" class="chip" data-act="nr-day" data-i="${i}" aria-pressed="${nr.days[i]}">${l}</button>`).join("")}</div>
+      <p class="muted small" style="margin-top:8px">Os dias marcados passam a ter este treino como o planejado (no lugar do que estava). Dá para mudar depois em Progresso › Metas › plano.</p>
+      <button type="button" class="btn primary" data-act="nr-save">Criar treino</button>
+      <button type="button" class="link" data-act="close">Cancelar</button>`;
+  }
+  App.inputs["nr-name"] = (el) => { nr.name = el.value; };
+  A["nr-day"] = (el) => { const i = Number(el.dataset.i); nr.days[i] = !nr.days[i]; App.refreshSheet(); };
+  A["nr-save"] = () => {
+    const r = T.addRoutine(App.state, nr.name);
+    if (!r.ok) { App.toast(r.error); return; }
+    nr.days.forEach((on, i) => { if (on) App.state.schedule[i] = { type: r.key, time: App.state.schedule[i].time, desc: "" }; });
+    App.save(); App.closeSheet(); App.render(); App.toast("Treino criado");
+  };
+
+  /* ---------- Atividades salvas (tipos de cardio/atividade próprios) ---------- */
+  let actName = "";
+  A["act-edit"] = () => { actName = ""; App.openSheet(actSheet); };
+  function actSheet() {
+    const list = App.state.savedActivities;
+    return `<h2>Meus tipos de atividade</h2><p class="muted small" style="margin-top:6px">Atividades que você faz com frequência (natação, jiu-jitsu…). Elas viram botões fixos no Cardio e na escolha do treino.</p>
+      ${list.length ? list.map((n, i) => `<div class="hx"><span>${esc(n)}</span><button type="button" class="icon-btn sm" data-act="act-del" data-i="${i}" aria-label="Excluir ${esc(n)}">×</button></div>`).join("") : '<p class="muted small" style="margin:14px 0">Nenhuma ainda.</p>'}
+      <label class="field"><span>Nova atividade</span><input type="text" data-input="act-name" value="${esc(actName)}" maxlength="40" placeholder="Ex.: Natação" autocomplete="off"></label>
+      <button type="button" class="btn primary" data-act="act-add">Adicionar</button><button type="button" class="link" data-act="close">Fechar</button>`;
+  }
+  App.inputs["act-name"] = (el) => { actName = el.value; };
+  A["act-add"] = () => {
+    const n = actName.replace(/\s+/g, " ").trim().slice(0, 40), list = App.state.savedActivities;
+    if (!n) { App.toast("Escreva o nome da atividade"); return; }
+    if (list.length >= 20) { App.toast("Limite de 20 atividades"); return; }
+    if (list.some((x) => x.toLowerCase() === n.toLowerCase()) || T.CARDIO_KINDS.some((k) => k.toLowerCase() === n.toLowerCase())) { App.toast("Essa atividade já existe"); return; }
+    list.push(n); actName = ""; App.save(); App.render(); App.refreshSheet();
+  };
+  A["act-del"] = (el) => { App.state.savedActivities.splice(Number(el.dataset.i), 1); App.save(); App.render(); App.refreshSheet(); };
 
   /* ---------- Cardio ---------- */
   let cd = null;
@@ -485,10 +550,12 @@
       ${a ? `<section class="card live"><p class="label">Treino em andamento</p><div class="row"><div><h2>${esc(a.name)}</h2><p class="muted small"><span class="wk-time">${App.clock(Math.floor((Date.now() - a.startedAt) / 1000))}</span> · ${a.exercises.length} ${a.exercises.length === 1 ? "exercício" : "exercícios"}</p></div>
         <button type="button" class="btn-sm primary" data-act="wk-open">Continuar</button></div></section>` : `<section class="card"><p class="label">Iniciar treino</p>
         <button type="button" class="btn primary" style="margin-top:0" data-act="wk-start" data-key="">+ Treino vazio</button>
-        <p class="label" style="margin-top:20px">Meus treinos</p><div class="routines">${T.GYM_TYPES.map(routine).join("")}</div>
-        <p class="muted small" style="margin-top:10px">Toque no lápis para mudar o nome de um treino. Ao iniciar, os exercícios da última vez já vêm preenchidos, com as cargas anteriores como referência.</p></section>`}
+        <p class="label" style="margin-top:20px">Meus treinos</p><div class="routines">${T.gymTypes().map(routine).join("")}</div>
+        <button type="button" class="btn secondary" data-act="rt-new" style="margin-top:10px">+ Novo treino</button>
+        <p class="muted small" style="margin-top:10px">Toque no lápis para mudar o nome de um treino ou criar o seu. Ao iniciar, os exercícios da última vez já vêm preenchidos, com as cargas anteriores como referência.</p></section>`}
       <section class="card"><p class="label">Cardio</p>
-        <div class="quick">${T.CARDIO_KINDS.map((k) => `<button type="button" data-act="cd-new" data-kind="${esc(k)}"><span>${esc(k)}</span></button>`).join("")}</div>
+        <div class="quick">${T.CARDIO_KINDS.filter((k) => k !== "Outro").map((k) => `<button type="button" data-act="cd-new" data-kind="${esc(k)}"><span>${esc(k)}</span></button>`).join("")}${App.state.savedActivities.map((n) => `<button type="button" data-act="cd-new" data-kind="Outro" data-name="${esc(n)}"><span>${esc(n)}</span></button>`).join("")}<button type="button" data-act="cd-new" data-kind="Outro"><span>Outro</span></button></div>
+        <button type="button" class="link-inline" data-act="act-edit" style="margin-top:8px">Editar meus tipos de atividade</button>
         <p class="muted small" style="margin-top:10px">Registre HYROX, futebol, corrida ou bicicleta com tempo e distância. O dia conta como treino feito.</p></section>
       <section class="card"><p class="label">Esta semana</p><div class="tiles">
         <div class="tile"><b>${week.length}</b><span>${week.length === 1 ? "treino de academia" : "treinos de academia"}</span></div>

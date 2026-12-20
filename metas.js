@@ -51,9 +51,9 @@
 
   App.renderMetas = (S) => {
     const goals = App.state.goals, active = goals.filter((g) => g.status === "active"), rest = goals.filter((g) => g.status !== "active");
-    const planCard = `<section class="card goal"><button type="button" class="goal-main" data-act="goal-plan"><div class="row"><b>Treinar ${S.goal}x por semana</b><span class="badge b-ok">Plano 2027</span></div>
+    const planCard = `<section class="card goal"><button type="button" class="goal-main" data-act="plan-edit" aria-label="Editar o plano ${esc(S.plan.name)}"><div class="row"><b>Treinar ${S.goal}x por semana</b><span class="badge b-ok">${esc(S.plan.name)}</span></div>
       <p class="goal-big">${S.done} / ${S.targetTotal} treinos</p><div class="bar"><i style="width:${S.targetTotal ? Math.min(100, (S.done / S.targetTotal) * 100) : 0}%"></i></div>
-      <p class="muted small" style="margin-top:8px">${S.started ? "média de " + App.num1(S.avg) + " por semana" : "começa em " + S.daysToStart + " dias (" + App.brDate(T.PLAN_START) + ")"} · automática, veja em Estatísticas</p></button></section>`;
+      <p class="muted small" style="margin-top:8px">${S.started ? (S.ended ? "plano encerrado" : "média de " + App.num1(S.avg) + " por semana") : "começa em " + S.daysToStart + " dias (" + App.brDate(S.plan.start) + ")"} · automática · toque para editar</p></button></section>`;
     const ideas = `<section class="card"><p class="label">Ideias para começar</p><div class="chips">${G.TEMPLATES.map((t, i) => `<button type="button" class="chip" data-act="goal-tpl" data-i="${i}">${esc(t.label)}</button>`).join("")}</div></section>`;
     return `${planCard}
       ${active.map(card).join("")}
@@ -62,7 +62,7 @@
       ${goals.length && active.length < 3 ? ideas : ""}
       ${rest.length ? `<details class="card sec"><summary><b>Concluídas e arquivadas (${rest.length})</b></summary><div style="margin-top:12px">${rest.map(card).join("")}</div></details>` : ""}`;
   };
-  A["goal-plan"] = () => { App.ui.prog = "estatisticas"; App.render(); };
+  A["goal-plan"] = () => { App.closeSheet(); App.ui.prog = "estatisticas"; App.render(); };
 
   /* ---------- resumo na aba Hoje ---------- */
   App.goalsCard = () => {
@@ -224,5 +224,55 @@
     const g = goal(el.dataset.id); if (!g) return;
     if (!confirm(`Excluir a meta "${g.name}" e todos os registros dela? Isso não pode ser desfeito.`)) return;
     G.deleteGoal(App.state, g.id); App.save(); App.closeSheet(); App.render(); App.toast("Meta excluída");
+  };
+
+  /* ---------- Plano de treinos (meta, período e rotina da semana) ---------- */
+  const WEEKDAYS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+  let pe = null;
+  A["plan-edit"] = () => {
+    const st = App.state;
+    pe = { name: st.plan.name, goal: st.goal, start: st.plan.start, end: st.plan.end, schedule: st.schedule.map((x) => ({ ...x })) };
+    App.openSheet(planSheet, { tall: true });
+  };
+  function typeOptions(sel) {
+    const opt = (t, l) => `<option value="${esc(t)}" ${sel === t ? "selected" : ""}>${esc(l)}</option>`;
+    return `<optgroup label="Academia">${T.gymTypes().map((t) => opt(t, App.label(t))).join("")}</optgroup>
+      <optgroup label="Cardio e outros">${T.CARDIO_KINDS.map((t) => opt(t, t)).join("")}</optgroup>${opt(T.REST, "Descanso")}`;
+  }
+  function planSheet() {
+    return `<p class="eyebrow">Meta de treinos</p><h2>Editar plano</h2>
+      <label class="field"><span>Nome do plano</span><input type="text" data-input="pe-name" value="${esc(pe.name)}" maxlength="40" placeholder="Ex.: Treinos 2028" autocomplete="off"></label>
+      <div class="row" style="margin-top:16px"><div><b>Treinos por semana</b><p class="muted small">meta semanal</p></div>
+        <div class="stepper"><button type="button" class="icon-btn" data-act="pe-goal" data-dir="-1" aria-label="Diminuir" ${pe.goal <= 1 ? "disabled" : ""}>−</button><b style="min-width:26px;text-align:center;font-size:1.4rem">${pe.goal}</b>
+        <button type="button" class="icon-btn" data-act="pe-goal" data-dir="1" aria-label="Aumentar" ${pe.goal >= 7 ? "disabled" : ""}>+</button></div></div>
+      <div class="two-col"><label class="field"><span>Início</span><input type="date" data-change="pe-start" value="${pe.start}" min="${T.MIN_DATE}"></label>
+        <label class="field"><span>Fim</span><input type="date" data-change="pe-end" value="${pe.end}" min="${pe.start}"></label></div>
+      <p class="muted small" style="margin-top:8px">Só os dias dentro desse período contam na meta. O que ficar fora continua no histórico e no calendário.</p>
+      <p class="label" style="margin:20px 0 4px">Rotina da semana</p>
+      ${WEEKDAYS.map((d, i) => { const x = pe.schedule[i], gym = T.gymTypes().includes(x.type), rest = x.type === T.REST; return `<div class="sched"><b>${d}</b>
+        <select data-change="pe-type" data-i="${i}" aria-label="Treino de ${d}">${typeOptions(x.type)}</select>
+        ${rest ? "" : `<input type="text" data-input="pe-time" data-i="${i}" value="${esc(x.time)}" maxlength="60" placeholder="Horário (opcional)" aria-label="Horário de ${d}">`}
+        ${rest || gym ? "" : `<input type="text" data-input="pe-desc" data-i="${i}" value="${esc(x.desc)}" maxlength="40" placeholder="Detalhe (ex.: HYROX ou futebol)" aria-label="Detalhe de ${d}">`}</div>`; }).join("")}
+      <button type="button" class="btn primary" data-act="pe-save">Salvar plano</button>
+      <button type="button" class="btn secondary" data-act="goal-plan">Ver estatísticas do plano</button>
+      <button type="button" class="link" data-act="pe-reset">Restaurar padrão (nome, datas e rotina)</button>
+      <button type="button" class="link" data-act="close">Cancelar</button>`;
+  }
+  App.inputs["pe-name"] = (el) => { pe.name = el.value; };
+  App.inputs["pe-time"] = (el) => { pe.schedule[Number(el.dataset.i)].time = el.value; };
+  App.inputs["pe-desc"] = (el) => { pe.schedule[Number(el.dataset.i)].desc = el.value; };
+  App.changes["pe-start"] = (el) => { pe.start = el.value; App.refreshSheet(); };
+  App.changes["pe-end"] = (el) => { pe.end = el.value; };
+  App.changes["pe-type"] = (el) => { pe.schedule[Number(el.dataset.i)].type = el.value; App.refreshSheet(); };
+  A["pe-goal"] = (el) => { pe.goal = T.clampGoal(pe.goal + Number(el.dataset.dir)); App.refreshSheet(); };
+  A["pe-reset"] = () => { pe.name = T.DEFAULT_PLAN.name; pe.start = T.DEFAULT_PLAN.start; pe.end = T.DEFAULT_PLAN.end; pe.goal = T.DEFAULT_GOAL; pe.schedule = T.DEFAULT_SCHEDULE.map((x) => ({ ...x })); App.refreshSheet(); };
+  A["pe-save"] = () => {
+    const name = pe.name.replace(/\s+/g, " ").trim();
+    if (!name) { App.toast("Dê um nome ao plano"); return; }
+    if (!T.isValidDate(pe.start) || !T.isValidDate(pe.end) || pe.end <= pe.start) { App.toast("Confira as datas: o fim precisa ser depois do início"); return; }
+    if (T.diffDays(pe.start, pe.end) > 1500) { App.toast("O plano pode ter no máximo cerca de 4 anos"); return; }
+    const tmp = T.normalizeState({ plan: { name, start: pe.start, end: pe.end }, schedule: pe.schedule, customRoutines: App.state.customRoutines });
+    App.state.plan = tmp.plan; App.state.schedule = tmp.schedule; App.state.goal = T.clampGoal(pe.goal);
+    App.save(); App.closeSheet(); App.render(); App.toast("Plano atualizado");
   };
 })();

@@ -21,3 +21,10 @@ Antes de 10/01/2027: Ajustes > Ligar modo teste (ou o botão na tela Hoje). Simu
 ## Código
 
 Site estático, sem build. `logic.js` (contas), `diet.js` (leitura do PDF), `exercises.js` (biblioteca), `app.js` (núcleo), `treino.js`, `dieta.js`, `sw.js` (funciona offline). `vendor/` tem o pdf.js (Apache-2.0).
+
+## Tudo editável
+
+- **Treinos**: criar treinos próprios (ficam fixos na lista), renomear, excluir; editar a rotina da semana (qual treino em cada dia, horário e detalhe); tipos de atividade próprios; exercícios próprios.
+- **Plano/meta de treinos** (Progresso › Metas): nome, treinos por semana, datas de início e fim.
+- **Dieta**: nome, horário, opções e alimentos de cada refeição; adicionar, mover e excluir refeições; meta de calorias; alimentos próprios.
+- **Ajustes**: preferências (vibração, tela ligada, descanso automático, calorias), telas visíveis em Hoje e Estatísticas, lembrete de backup, backup e importação por partes, modo teste (vazio ou com cópia dos dados reais).

@@ -44,7 +44,7 @@
     const { date, key, title, status } = el.dataset;
     const cur = entry(date, key, title, false);
     if (cur && cur.status === status) { cur.status = null; prune(date, key); }
-    else { const e = entry(date, key, title, true); e.status = status; try { navigator.vibrate && navigator.vibrate(12); } catch (x) {} }
+    else { const e = entry(date, key, title, true); e.status = status; App.vibrate(12); }
     App.save(); App.render();
   };
   A["meal-opt"] = (el) => {
@@ -95,6 +95,7 @@
   const PENCIL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>';
 
   function kcalLine(date, slot, e, data) {
+    if (!App.kcalOn()) return "";
     const k = Cal.mealKcal(App.state, slot, e);
     const hint = k.kcal !== null
       ? (BASIS[k.basis] || "") + (k.incomplete ? ` · ${k.incomplete} ${k.incomplete === 1 ? "item" : "itens"} sem estimativa` : "")
@@ -127,12 +128,13 @@
     const dk = Cal.dayKcal(st, slots, log);
     const goal = st.kcalGoal;
     const free = st.diet && st.diet.freeMeals !== null ? { n: T.freeMealsInWeek(st, date), max: st.diet.freeMeals } : null;
+    const kon = App.kcalOn();
     return `<p class="label">Resumo do dia</p>
-        <p class="big">${dk.counted ? "≈ " + num0(dk.total) : "—"} <small>kcal${goal ? " de " + num0(goal) : ""}</small></p>
+        ${App.kcalOn() ? `<p class="big">${dk.counted ? "≈ " + num0(dk.total) : "—"} <small>kcal${goal ? " de " + num0(goal) : ""}</small></p>
         ${goal ? `<div class="bar${dk.total > goal ? "" : ""}"><i style="width:${Math.min(100, (dk.total / goal) * 100)}%"></i></div><p class="muted small" style="margin-top:8px">${dk.total <= goal ? "Faltam ≈ " + num0(goal - dk.total) + " kcal para a meta do dia." : "Passou ≈ " + num0(dk.total - goal) + " kcal da meta do dia."}</p>` : ""}
         <p class="muted small" style="margin-top:8px">${dk.counted} de ${dk.meals.length} ${dk.meals.length === 1 ? "refeição" : "refeições"} com calorias estimadas${dk.incomplete ? " · alguns itens sem estimativa" : ""}. Valores aproximados.</p>
         ${dk.counted ? `<div class="kcal-list">${dk.meals.filter((m) => m.kcal !== null).map((m) => `<div><span>${esc(m.title)}</span><b>≈ ${num0(m.kcal)} kcal</b></div>`).join("")}</div>` : ""}
-        <button type="button" class="link-inline" data-act="kcal-goal" style="margin-top:6px">${goal ? "Alterar meta diária" : "Definir meta diária de calorias"}</button>
+        <button type="button" class="link-inline" data-act="kcal-goal" style="margin-top:6px">${goal ? "Alterar meta diária" : "Definir meta diária de calorias"}</button>` : ""}
         <div class="bar${sum.total && sum.followed === sum.total ? " good" : ""}" style="margin-top:12px"><i style="width:${sum.total ? (sum.logged / sum.total) * 100 : 0}%"></i></div>
         <p class="muted small" style="margin-top:8px">${sum.logged} de ${sum.total} refeições registradas</p>
         <div class="tiles two"><div class="tile"><b>${ad.pct === null ? "—" : ad.pct + "%"}</b><span>no plano, últimos 7 dias</span></div>

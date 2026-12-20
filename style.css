@@ -352,3 +352,18 @@ select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .goal-row b { display: block; font-weight: 700; } .goal-row i { display: block; font-style: normal; color: var(--muted); font-size: .82rem; }
 .mini { flex: 0 0 64px; height: 6px; border-radius: 9px; background: var(--card-2); overflow: hidden; }
 .mini i { display: block; height: 100%; background: var(--accent); }
+
+/* ===== Plano editável e rotina semanal ===== */
+.sched { display: grid; grid-template-columns: 82px 1fr; gap: 8px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.sched > b { font-size: .9rem; font-weight: 700; }
+.sched input { grid-column: 2; min-height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card-2); color: var(--text); }
+.sched input:focus, .sched select:focus { outline: 2px solid var(--accent); border-color: transparent; }
+
+/* ===== Preferências (interruptores) ===== */
+.switch-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 56px; padding: 10px 0; border-bottom: 1px solid var(--line); text-align: left; }
+.switch-row:last-of-type { border-bottom: 0; }
+.switch-row b { display: block; font-weight: 600; } .switch-row i { display: block; font-style: normal; color: var(--muted); font-size: .8rem; margin-top: 1px; }
+.sw { flex: 0 0 auto; width: 50px; height: 30px; border-radius: 99px; background: var(--card-2); position: relative; transition: background .2s; }
+.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #c5cad4; transition: transform .2s, background .2s; }
+.switch-row[aria-checked="true"] .sw { background: var(--accent); }
+.switch-row[aria-checked="true"] .sw::after { transform: translateX(20px); background: #fff; }

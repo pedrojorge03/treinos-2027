@@ -2,7 +2,9 @@
 (function () {
   "use strict";
   const T = window.Treinos;
-  const App = (window.App = { T, actions: {}, inputs: {}, changes: {}, views: {}, ui: { tab: "hoje", prog: "calendario", workoutOpen: false, sheet: null }, state: null });
+  const App = (window.App = { T, actions: {}, inputs: {}, changes: {}, views: {}, ui: { tab: "hoje", prog: "calendario", workoutOpen: false, sheet: null } });
+  let currentState = null;
+  Object.defineProperty(App, "state", { enumerable: true, get: () => currentState, set: (v) => { currentState = v; T.use(v); } });
 
   const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
   const WEEKDAYS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
@@ -72,8 +74,8 @@
     } catch (e) { resolve(null); }
   });
   App.pdfStore = {
-    put: (blob) => idb("readwrite", (s) => s.put(blob, App.keyName())),
-    get: () => idb("readonly", (s) => s.get(App.keyName())),
+    put: (blob, key) => idb("readwrite", (s) => s.put(blob, key || App.keyName())),
+    get: (key) => idb("readonly", (s) => s.get(key || App.keyName())),
     del: (key) => idb("readwrite", (s) => s.delete(key || App.keyName())),
   };
 
@@ -123,7 +125,13 @@
 
   /* ---------- Nomes editáveis dos treinos ---------- */
   App.label = (type) => T.label(App.state, type);
-  App.planName = (date) => { const p = T.planned(date); return p.gym ? "Academia · " + App.label(p.type) : p.name; };
+  App.planName = (date) => T.planned(date).name;
+  const planName = () => esc(T.plan().name);
+
+  /* ---------- Preferências ---------- */
+  App.vibrate = (p) => { try { if (App.state.prefs.vibrate && navigator.vibrate) navigator.vibrate(p); } catch (e) {} };
+  App.shown = (key) => !App.state.prefs.hide[key];
+  App.kcalOn = () => App.state.prefs.showCalories;
 
   /* ---------- Atalhos de dados ---------- */
   App.canEdit = (date) => T.isValidDate(date) && date >= T.MIN_DATE && date <= App.today(); // fora do plano de 2027 também vale (só não conta na meta)
@@ -132,8 +140,8 @@
     if (!App.canEdit(date)) return;
     if (st.days[date]) delete st.days[date];
     else {
-      st.days[date] = { type: T.planned(date).type, label: "", note: "" };
-      try { navigator.vibrate && navigator.vibrate(18); } catch (e) {}
+      st.days[date] = { type: T.isType(T.planned(date).type) ? T.planned(date).type : "Outro", label: "", note: "" };
+      App.vibrate(18);
     }
     save();
     if (!st.days[date] && App.ui.sheet) App.closeSheet();
@@ -143,7 +151,8 @@
   App.autoCheckin = (date, hint, label) => {
     const st = App.state;
     if (!App.canEdit(date) || st.days[date]) return false;
-    const type = T.TYPES.includes(hint) ? hint : T.planned(date).type;
+    const pt = T.planned(date).type;
+    const type = T.isType(hint) ? hint : T.isType(pt) ? pt : "Outro";
     st.days[date] = { type, label: type === "Outro" ? String(label || "").slice(0, 40) : "", note: "" };
     return true;
   };
@@ -159,10 +168,11 @@
     st.cardio.slice().reverse().forEach((c) => add(c.name));
     return seen.slice(0, 6);
   }
+  const canSaveActivity = () => !!tp.label.trim() && App.state.savedActivities.length < 20 && !App.state.savedActivities.some((n) => n.toLowerCase() === tp.label.trim().toLowerCase());
   App.openTrainPicker = (date) => {
     if (!App.canEdit(date)) return;
     const e = App.state.days[date], p = T.planned(date);
-    tp = { date, type: e ? e.type : p.type, label: e ? e.label || "" : "" };
+    tp = { date, type: e ? e.type : p.rest ? T.gymTypes()[0] : p.type, label: e ? e.label || "" : "" };
     App.openSheet(trainPickerSheet);
   };
   function trainPickerSheet() {
@@ -172,9 +182,11 @@
     const recents = recentLabels();
     const needName = tp.type === OTHER && !tp.label.trim();
     return `<p class="eyebrow">${esc(longDate(tp.date))}</p><h2>Qual treino você fez?</h2>
-      <p class="label" style="margin:16px 0 4px">Academia</p>${T.GYM_TYPES.map(row).join("")}
-      <p class="label" style="margin:16px 0 4px">Cardio e outras atividades</p>${T.CARDIO_KINDS.filter((k) => k !== OTHER).map(row).join("")}${row(OTHER)}
+      <p class="label" style="margin:16px 0 4px">Academia</p>${T.gymTypes().map(row).join("")}
+      <p class="label" style="margin:16px 0 4px">Cardio e outras atividades</p>${T.CARDIO_KINDS.filter((k) => k !== OTHER).map(row).join("")}
+      ${App.state.savedActivities.map((n) => `<button type="button" class="opt-row" data-act="tp-saved" data-label="${esc(n)}" aria-pressed="${tp.type === OTHER && tp.label === n}"><span>${esc(n)}</span><i class="tick">${CHECK}</i></button>`).join("")}${row(OTHER)}
       ${tp.type === OTHER ? `<label class="field"><span>Nome da atividade</span><input type="text" id="tpLabel" data-input="tp-label" value="${esc(tp.label)}" maxlength="40" placeholder="Ex.: Natação, Jiu-jitsu, Caminhada" autocomplete="off"></label>
+        <button type="button" class="link-inline" id="tpSave" data-act="tp-save-activity" style="margin-top:8px" ${canSaveActivity() ? "" : "hidden"}>Salvar este nome nos meus tipos</button>
         ${recents.length ? `<div class="chips" style="margin-top:10px">${recents.map((r) => `<button type="button" class="chip" data-act="tp-recent" data-label="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}` : ""}
       <button type="button" class="btn primary" id="tpDone" data-act="tp-done" ${needName ? "disabled" : ""}>${CHECK} ${e ? "Salvar alteração" : "Concluído"}</button>
       <button type="button" class="link" data-act="close">Cancelar</button>`;
@@ -188,10 +200,10 @@
     let note = "";
     if (!S.started) {
       const n = S.daysToStart;
-      note = `<section class="card note"><p><b>O plano de 2027 começa em ${n} ${n === 1 ? "dia" : "dias"}</b> (${brDate(T.PLAN_START)}). Até lá, tudo o que você registrar fica no histórico, mas <b>não conta na meta de 2027</b>.</p>
+      note = `<section class="card note"><p><b>O plano “${planName()}” começa em ${n} ${n === 1 ? "dia" : "dias"}</b> (${brDate(T.plan().start)}). Até lá, tudo o que você registrar fica no histórico, mas <b>não conta na meta do plano</b>.</p>
         ${App.isTest() ? "" : '<button type="button" class="link-inline" data-act="tab" data-tab="ajustes">Quer só experimentar? Use o modo teste em Ajustes</button>'}</section>`;
     } else if (S.ended) {
-      note = `<section class="card note"><p><b>O plano de 2027 terminou</b> em ${brDate(T.PLAN_END)}: ${S.done} de ${S.targetTotal} treinos, média de ${num1(S.avg)} por semana. Novos registros ficam no histórico e nas suas metas.</p></section>`;
+      note = `<section class="card note"><p><b>O plano “${planName()}” terminou</b> em ${brDate(T.plan().end)}: ${S.done} de ${S.targetTotal} treinos, média de ${num1(S.avg)} por semana. Novos registros ficam no histórico e nas suas metas.</p></section>`;
     }
     const e = st.days[t], ws = workoutOf(t), cs = st.cardio.filter((c) => c.date === t);
     const lw = ws[ws.length - 1], lc = cs[cs.length - 1];
@@ -200,7 +212,7 @@
     let action;
     if (e) {
       action = `<div class="done-state">${CHECK} Treino feito · ${esc(App.dayLabel(e))}</div>
-        ${T.inPlan(t) ? "" : '<p class="muted small center" style="margin-top:8px">Fora do plano de 2027: fica no histórico e não conta na meta.</p>'}
+        ${T.inPlan(t) ? "" : `<p class="muted small center" style="margin-top:8px">Fora do plano “${planName()}”: fica no histórico e não conta na meta.</p>`}
         ${T.CARDIO_KINDS.includes(e.type) && !lc ? `<button type="button" class="btn secondary" data-act="cd-new" data-kind="${esc(e.type)}" data-name="${esc(e.label || "")}">Registrar detalhes do cardio (tempo, distância)</button>` : ""}
         <div class="link-row"><button type="button" class="link" data-act="tp-open" data-date="${t}">Alterar treino</button>
         <button type="button" class="link" data-act="toggle" data-date="${t}">Desfazer</button></div>`;
@@ -243,7 +255,7 @@
     const pct = S.targetTotal ? Math.min(100, (S.done / S.targetTotal) * 100) : 0;
     const diffTxt = !S.started ? "—" : (S.diff > 0 ? "+" : "") + S.diff;
     const diffCls = !S.started ? "" : S.diff >= 0 ? "pos" : "neg";
-    return `<section class="card"><p class="label">Ano de 2027</p>
+    return `<section class="card"><p class="label">${planName()}</p>
       <p class="big">${S.done} <small>de ${S.targetTotal} treinos</small></p>
       <div class="bar"><i style="width:${pct}%"></i></div>
       <div class="tiles">
@@ -259,7 +271,7 @@
     const dk = window.Calories.dayKcal(App.state, T.mealSlots(App.state, t).filter((x) => !x.old), App.state.meals[t] || {});
     return `<section class="card"><div class="row"><div><p class="label">Dieta de hoje</p>
       <h2>${m.logged} de ${m.total} <span class="muted" style="font-weight:600">refeições registradas</span></h2>
-      ${dk.counted ? `<p class="muted small" style="margin-top:4px">≈ ${num0(dk.total)} kcal registradas${App.state.kcalGoal ? " de " + num0(App.state.kcalGoal) : ""}</p>` : ""}
+      ${dk.counted && App.kcalOn() ? `<p class="muted small" style="margin-top:4px">≈ ${num0(dk.total)} kcal registradas${App.state.kcalGoal ? " de " + num0(App.state.kcalGoal) : ""}</p>` : ""}
       ${hasPlan ? "" : '<p class="muted small" style="margin-top:4px">Envie o PDF do seu plano na aba Dieta.</p>'}</div>
       <button type="button" class="btn-sm" data-act="tab" data-tab="dieta">Abrir</button></div>
       <div class="bar"><i style="width:${m.total ? (m.logged / m.total) * 100 : 0}%"></i></div></section>`;
@@ -267,7 +279,7 @@
 
   App.views.hoje = (S) => {
     const t = App.today();
-    return `<header class="top"><p class="eyebrow">${esc(longDate(t))}</p><h1>Hoje</h1></header>${activeCard()}${todayCard(S, t)}${weekCard(S, t)}${dietCard(t)}${App.goalsCard ? App.goalsCard() : ""}${yearCard(S)}`;
+    return `<header class="top"><p class="eyebrow">${esc(longDate(t))}</p><h1>Hoje</h1></header>${activeCard()}${App.backupCard ? App.backupCard() : ""}${todayCard(S, t)}${App.shown("hoje.semana") ? weekCard(S, t) : ""}${App.shown("hoje.dieta") ? dietCard(t) : ""}${App.shown("hoje.metas") && App.goalsCard ? App.goalsCard() : ""}${App.shown("hoje.ano") ? yearCard(S) : ""}`;
   };
 
   /* ---------- Telas: Progresso (calendário + estatísticas) ---------- */
@@ -291,7 +303,7 @@
       if (done) count++;
       const cls = ["cell", !T.inPlan(date) ? "outplan" : "", date > t ? "future" : "", done ? "done" : "", date === t ? "today" : ""].join(" ").replace(/\s+/g, " ").trim();
       cells += `<button type="button" class="${cls}" data-act="open" data-date="${date}" ${App.canEdit(date) ? "" : "disabled"}
-        aria-label="${esc(longDate(date))}${done ? ", treino feito" : ""}${T.inPlan(date) ? "" : ", fora do plano de 2027"}">${d}</button>`;
+        aria-label="${esc(longDate(date))}${done ? ", treino feito" : ""}${T.inPlan(date) ? "" : ", fora do plano"}">${d}</button>`;
     }
     return `<section class="card"><div class="cal-head">
         <button type="button" class="icon-btn" data-act="cal" data-dir="-1" aria-label="Mês anterior" ${calIdx(cal) <= calIdx(calMin) ? "disabled" : ""}><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
@@ -300,7 +312,7 @@
       </div>
       <div class="cal">${WD_LETTER.map((l) => `<span class="wd">${l}</span>`).join("")}${cells}</div>
       <div class="legend" style="margin-top:12px"><span><i style="background:var(--accent)"></i>dentro do plano (conta na meta)</span><span><i style="border:2px solid var(--accent);background:transparent"></i>fora do plano (só histórico)</span></div></section>
-      <p class="muted small" style="padding:0 4px">Toque em um dia para registrar. O plano de 2027 vai de ${shortDate(T.PLAN_START)}/2027 a ${shortDate(T.PLAN_END)}/2027; só os dias dentro dele contam na meta. Dias futuros ficam bloqueados.</p>`;
+      <p class="muted small" style="padding:0 4px">Toque em um dia para registrar. O plano “${planName()}” vai de ${brDate(T.plan().start)} a ${brDate(T.plan().end)}; só os dias dentro dele contam na meta. Dias futuros ficam bloqueados.</p>`;
   }
 
   function chartSvg(S) {
@@ -333,12 +345,12 @@
     const monthRows = S.months.map((m) => {
       if (!m) return "";
       const p = m.target ? Math.min(100, (m.count / m.target) * 100) : 0;
-      return `<div class="mrow"><span>${MONTHS[m.m].slice(0, 3)}</span><div class="bar${m.count >= Math.round(m.target) && m.start <= S.asOf ? " good" : ""}"><i style="width:${p}%"></i></div><b>${m.count}<span class="muted"> / ${num0(m.target)}</span></b></div>`;
+      return `<div class="mrow"><span>${MONTHS[m.m].slice(0, 3)}${S.plan.start.slice(0, 4) !== S.plan.end.slice(0, 4) ? " " + String(m.y).slice(2) : ""}</span><div class="bar${m.count >= Math.round(m.target) && m.start <= S.asOf ? " good" : ""}"><i style="width:${p}%"></i></div><b>${m.count}<span class="muted"> / ${num0(m.target)}</span></b></div>`;
     }).join("");
-    return `<section class="card"><p class="label">Total no ano · meta ${S.goal} por semana</p>
+    const html = `<section class="card"><p class="label">${planName()} · meta ${S.goal} por semana</p>
         <p class="big">${S.done} <small>/ ${S.targetTotal} · ${pct}%</small></p>
         <div class="bar"><i style="width:${Math.min(100, pct)}%"></i></div>
-        ${outside ? `<p class="muted small" style="margin-top:8px">+ ${outside} ${outside === 1 ? "treino registrado" : "treinos registrados"} fora do plano de 2027 (não contam na meta).</p>` : ""}
+        ${outside ? `<p class="muted small" style="margin-top:8px">+ ${outside} ${outside === 1 ? "treino registrado" : "treinos registrados"} fora do plano (não contam na meta).</p>` : ""}
         <div class="tiles">
           <div class="tile"><b>${S.started ? num1(S.avg) : "—"}</b><span>média por semana</span></div>
           <div class="tile"><b class="${projCls}">${S.projection === null ? "—" : S.projection}</b><span>projeção para o fim do plano</span></div>
@@ -363,6 +375,9 @@
       <section class="card"><p class="label">Por tipo de treino</p>${typeEntries.length
         ? typeEntries.map(([t, n]) => `<div class="mrow"><span style="text-transform:none">${esc(App.label(t))}</span><div class="bar"><i style="width:${(n / maxType) * 100}%"></i></div><b>${n}</b></div>`).join("")
         : '<p class="muted small">Registre treinos para ver a divisão por tipo.</p>'}</section>`;
+    const keys = ["stats.total", "stats.treinos", "stats.semanas", "stats.meses", "stats.tipos"];
+    const parts = html.split(/(?=<section class="card">)/).filter((_, i) => App.shown(keys[i]));
+    return parts.length ? parts.join("") : '<section class="card"><p class="muted small">Todas as seções das estatísticas estão ocultas. Para mostrá-las de novo, vá em Ajustes › Telas.</p></section>';
   }
 
   App.views.progresso = (S) => `<header class="top"><p class="eyebrow">Meta: ${S.goal} treinos por semana</p><h1>Progresso</h1></header>
@@ -384,6 +399,10 @@
   };
   const peekText = (n) => [n.checkins && `${n.checkins} check-ins`, n.treinos && `${n.treinos} treinos`, n.cardio && `${n.cardio} cardios`, n.dias_de_dieta && `${n.dias_de_dieta} dias de dieta`, n.metas && `${n.metas} metas`, n.plano && "plano alimentar"].filter(Boolean).join(", ");
 
+  const sw = (on, act, key, title, desc) => `<button type="button" class="switch-row" role="switch" aria-checked="${on}" data-act="${act}" data-key="${key}"><span><b>${title}</b>${desc ? `<i>${desc}</i>` : ""}</span><span class="sw" aria-hidden="true"></span></button>`;
+  const prefRow = (key, title, desc) => sw(App.state.prefs[key], "pref", key, title, desc);
+  const showRow = (key, title) => sw(App.shown(key), "pref-show", key, title, "");
+
   App.views.ajustes = (S) => {
     const st = App.state, test = App.isTest();
     const nCheck = Object.keys(st.days).length, nw = st.workouts.length;
@@ -404,24 +423,39 @@
           <button type="button" data-act="test-sim-date" aria-pressed="${!!App.meta.hoje}">Simular outra data</button></div>
           ${App.meta.hoje ? `<label class="field"><span>Data simulada</span><input type="date" data-change="test-date" value="${App.meta.hoje}" min="${T.MIN_DATE}" max="2100-12-31"></label>
           <p class="muted small" style="margin-top:6px">Dica: simule uma data de 2027 para ver como o plano se comporta.</p>` : ""}` : ""}
+        ${App.meta.teste && !demoParam ? '<button type="button" class="btn secondary" data-act="test-recopy" style="margin-top:12px">Refazer o teste com uma cópia dos dados reais</button>' : ""}
         <p class="label" style="margin:16px 0 6px">Dados de teste guardados</p>
         <p class="muted small">${peek ? esc(peekText(peek)) : "Nenhum."}</p>
         <button type="button" class="btn danger" data-act="test-wipe" ${peek || App.meta.teste ? "" : "disabled"} style="margin-top:10px">Apagar dados de teste</button></section>
       <section class="card"><p class="label">Backup dos ${test ? "dados de teste" : "dados reais"}</p>
-        <p class="muted small">Os dados ficam salvos <b>neste aparelho e navegador</b>. Se limpar os dados do navegador ou trocar de celular, eles somem. Exporte um backup de vez em quando.</p>
+        <p class="muted small">Os dados ficam salvos <b>neste aparelho e navegador</b>. Se limpar os dados do navegador ou trocar de celular, eles somem. Escolha o que exportar ou importar.</p>
+        <p class="muted small" style="margin-top:6px">Último backup completo: <b>${st.lastBackup ? brDate(st.lastBackup.slice(0, 10)) : "nunca"}</b></p>
         <button type="button" class="btn secondary" data-act="export">Exportar backup (${nCheck} check-ins · ${nw} treinos · ${st.goals.length} metas)</button>
-        <button type="button" class="btn secondary" data-act="import">Importar backup</button></section>
+        <button type="button" class="btn secondary" data-act="import">Importar backup</button>
+        <div class="row" style="margin-top:16px"><div><b>Lembrete de backup</b><p class="muted small">${st.prefs.backupDays ? "a cada " + st.prefs.backupDays + " dias" : "desligado"}</p></div>
+          <div class="stepper"><button type="button" class="icon-btn" data-act="backup-step" data-dir="-1" aria-label="Lembrar menos vezes" ${st.prefs.backupDays <= 0 ? "disabled" : ""}>−</button>
+          <button type="button" class="icon-btn" data-act="backup-step" data-dir="1" aria-label="Lembrar com mais frequência" ${st.prefs.backupDays >= 90 ? "disabled" : ""}>+</button></div></div></section>
       <section class="card"><p class="label">Preferências</p>
-        <div class="row"><div><b>Meta semanal de treinos</b><p class="muted small">${S.goal} por semana · plano de 2027: ${S.targetTotal} treinos</p></div>
+        ${prefRow("vibrate", "Vibração", "Ao marcar séries, treinos e refeições e no fim do descanso")}
+        ${prefRow("wakeLock", "Manter a tela ligada no treino", "Evita que o celular apague durante o treino")}
+        ${prefRow("autoRest", "Descanso automático", "Inicia o cronômetro ao concluir uma série")}
+        ${prefRow("showCalories", "Mostrar calorias", "Estimativas por refeição e no dia")}
+        <div class="row" style="margin-top:16px"><div><b>Meta semanal de treinos</b><p class="muted small">${S.goal} por semana · ${esc(S.plan.name)}: ${S.targetTotal} treinos</p></div>
         <div class="stepper"><button type="button" class="icon-btn" data-act="goal" data-dir="-1" aria-label="Diminuir meta" ${S.goal <= 1 ? "disabled" : ""}>−</button>
         <button type="button" class="icon-btn" data-act="goal" data-dir="1" aria-label="Aumentar meta" ${S.goal >= 7 ? "disabled" : ""}>+</button></div></div>
         <div class="row" style="margin-top:16px"><div><b>Descanso entre séries</b><p class="muted small">${restTxt}</p></div>
         <div class="stepper"><button type="button" class="icon-btn" data-act="rest-step" data-dir="-1" aria-label="Diminuir descanso" ${st.restSec <= 15 ? "disabled" : ""}>−</button>
-        <button type="button" class="icon-btn" data-act="rest-step" data-dir="1" aria-label="Aumentar descanso" ${st.restSec >= 600 ? "disabled" : ""}>+</button></div></div></section>
+        <button type="button" class="icon-btn" data-act="rest-step" data-dir="1" aria-label="Aumentar descanso" ${st.restSec >= 600 ? "disabled" : ""}>+</button></div></div>
+        <button type="button" class="link-inline" data-act="prefs-reset" style="margin-top:14px">Restaurar preferências padrão</button></section>
+      <section class="card"><p class="label">Telas</p><p class="muted small">Escolha o que aparece em cada tela. Nada é apagado: só fica escondido.</p>
+        <p class="label" style="margin:14px 0 2px">Hoje</p>
+        ${showRow("hoje.semana", "Semana em bolinhas")}${showRow("hoje.dieta", "Dieta de hoje")}${showRow("hoje.metas", "Suas metas")}${showRow("hoje.ano", "Resumo do plano")}
+        <p class="label" style="margin:14px 0 2px">Estatísticas</p>
+        ${showRow("stats.total", "Resumo e projeção")}${showRow("stats.treinos", "Treinos com séries e cardio")}${showRow("stats.semanas", "Semanas e gráfico")}${showRow("stats.meses", "Por mês")}${showRow("stats.tipos", "Por tipo de treino")}</section>
       <section class="card"><p class="label">Zona de perigo</p>
         <button type="button" class="btn danger" data-act="reset" style="margin-top:0">${test ? "Apagar tudo o que está no modo teste" : "Apagar todos os dados reais"}</button>
         <p class="muted small" style="margin-top:8px">${test ? "Só afeta o espaço de teste." : "Apaga treinos, refeições, plano alimentar e metas reais. Pede confirmação digitada."}</p></section>
-      <p class="muted small" style="padding:0 4px">Plano de 2027: ${shortDate(T.PLAN_START)}/2027 a ${shortDate(T.PLAN_END)}/2027 · semana de domingo a sábado.</p>`;
+      <p class="muted small" style="padding:0 4px">Plano “${planName()}”: ${brDate(T.plan().start)} a ${brDate(T.plan().end)} · semana de domingo a sábado.</p>`;
   };
 
   /* ---------- Janela de um dia já marcado ---------- */
@@ -493,11 +527,17 @@
   };
   A["tp-open"] = (el) => App.openTrainPicker(el.dataset.date);
   A["tp-sel"] = (el) => {
-    if (!T.TYPES.includes(el.dataset.type)) return;
+    if (!T.isType(el.dataset.type)) return;
     tp.type = el.dataset.type; App.refreshSheet();
     const i = $("tpLabel"); if (i) i.focus();
   };
-  App.inputs["tp-label"] = (el) => { tp.label = el.value.slice(0, 40); const b = $("tpDone"); if (b) b.disabled = tp.type === OTHER && !tp.label.trim(); };
+  App.inputs["tp-label"] = (el) => { tp.label = el.value.slice(0, 40); const b = $("tpDone"); if (b) b.disabled = tp.type === OTHER && !tp.label.trim(); const sv = $("tpSave"); if (sv) sv.hidden = !canSaveActivity(); };
+  A["tp-saved"] = (el) => { tp.type = OTHER; tp.label = el.dataset.label; App.refreshSheet(); };
+  A["tp-save-activity"] = () => {
+    const n = tp.label.trim().slice(0, 40);
+    if (n && App.state.savedActivities.length < 20 && !App.state.savedActivities.some((x) => x.toLowerCase() === n.toLowerCase())) { App.state.savedActivities.push(n); App.save(); App.toast("Salvo nos meus tipos"); }
+    App.refreshSheet();
+  };
   A["tp-recent"] = (el) => { tp.label = el.dataset.label; App.refreshSheet(); };
   A["tp-done"] = () => {
     if (!tp || !App.canEdit(tp.date)) return;
@@ -505,11 +545,20 @@
     if (tp.type === OTHER && !label) { App.toast("Escreva o nome da atividade"); return; }
     const old = App.state.days[tp.date];
     App.state.days[tp.date] = { type: tp.type, label, note: old ? old.note : "" };
-    try { navigator.vibrate && navigator.vibrate(18); } catch (e) {}
+    App.vibrate(18);
     save(); App.closeSheet(); App.render(); App.toast("Treino marcado como feito");
   };
   A.close = () => App.closeSheet();
   A.cal = (el) => { const i = calIdx(cal) + Number(el.dataset.dir); cal = calClamp({ y: Math.floor(i / 12), m: i % 12 }); App.render(); };
+  A.pref = (el) => { const k = el.dataset.key; if (k in T.PREF_DEFAULTS && typeof App.state.prefs[k] === "boolean") { App.state.prefs[k] = !App.state.prefs[k]; save(); App.render(); } };
+  A["pref-show"] = (el) => { const k = el.dataset.key; if (!T.HIDE_KEYS.includes(k)) return; const h = App.state.prefs.hide; if (h[k]) delete h[k]; else h[k] = true; save(); App.render(); };
+  A["backup-step"] = (el) => {
+    const L = [0, 7, 14, 30, 60, 90], cur = App.state.prefs.backupDays;
+    let i = L.reduce((best, v, j) => (Math.abs(v - cur) < Math.abs(L[best] - cur) ? j : best), 0);
+    i = Math.min(L.length - 1, Math.max(0, i + Number(el.dataset.dir)));
+    App.state.prefs.backupDays = L[i]; save(); App.render();
+  };
+  A["prefs-reset"] = () => { if (!confirm("Restaurar as preferências e as telas para o padrão?")) return; const keepRest = App.state.restSec; App.state.prefs = T.normalizeState({}).prefs; App.state.restSec = 90; void keepRest; save(); App.render(); App.toast("Preferências restauradas"); };
   A.goal = (el) => { App.state.goal = T.clampGoal(App.state.goal + Number(el.dataset.dir)); save(); App.render(); };
   A["rest-step"] = (el) => { App.state.restSec = Math.min(600, Math.max(15, App.state.restSec + 15 * Number(el.dataset.dir))); save(); App.render(); };
 
@@ -524,10 +573,9 @@
     App.render(); window.scrollTo(0, 0);
     App.toast(meta.teste ? "Modo teste ligado: dados separados dos reais" : "De volta aos dados reais");
   }
-  A["test-on"] = () => switchMode({ teste: true, hoje: null });
   A["test-off"] = () => switchMode({ teste: false, hoje: null });
   A["test-real-date"] = () => { App.meta = { teste: true, hoje: null }; try { localStorage.setItem(META_KEY, JSON.stringify(App.meta)); } catch (e) {} cal = calClamp(ymOf(App.today())); App.render(); };
-  A["test-sim-date"] = () => { App.meta = { teste: true, hoje: App.meta.hoje || T.PLAN_START }; try { localStorage.setItem(META_KEY, JSON.stringify(App.meta)); } catch (e) {} cal = calClamp(ymOf(App.today())); App.render(); };
+  A["test-sim-date"] = () => { App.meta = { teste: true, hoje: App.meta.hoje || T.plan().start }; try { localStorage.setItem(META_KEY, JSON.stringify(App.meta)); } catch (e) {} cal = calClamp(ymOf(App.today())); App.render(); };
   App.changes["test-date"] = (el) => {
     if (T.isValidDate(el.value) && el.value >= T.MIN_DATE && el.value <= "2100-12-31") {
       flush(); App.meta = { teste: true, hoje: el.value };
@@ -554,16 +602,47 @@
     App.pdfStore.del(); save(); App.render(); App.toast("Dados apagados");
   };
 
-  A.export = () => {
-    const st = App.state;
-    const data = JSON.stringify({ app: "treinos-2027", version: 2, exportedAt: new Date().toISOString(), ...st }, null, 2);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
-    a.download = `treinos-2027-backup-${T.fmt(new Date())}.json`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
+  /* ---------- Backup: escolher o que exportar/importar ---------- */
+  const BK = [
+    { id: "treino", label: "Treinos, cardio e plano", keys: ["days", "workouts", "active", "cardio", "customExercises", "routineNames", "customRoutines", "plan", "schedule", "goal", "savedActivities"],
+      info: (x) => `${Object.keys(x.days || {}).length} check-ins · ${(x.workouts || []).length} treinos · ${(x.cardio || []).length} cardios` },
+    { id: "dieta", label: "Dieta: plano, refeições, alimentos e meta de calorias", keys: ["diet", "meals", "kcalGoal", "customFoods"],
+      info: (x) => `${x.diet ? "plano alimentar" : "sem plano"} · ${Object.keys(x.meals || {}).length} dias de registro` },
+    { id: "metas", label: "Metas pessoais", keys: ["goals", "goalLogs"], info: (x) => `${(x.goals || []).length} metas` },
+    { id: "prefs", label: "Preferências e telas", keys: ["prefs", "restSec"], info: () => "vibração, descanso, telas visíveis…" },
+  ];
+  let bk = null; // { mode: "export" | "import", sel: {id: bool}, raw }
+  A.export = () => { bk = { mode: "export", sel: { treino: true, dieta: true, metas: true, prefs: true }, raw: null }; App.openSheet(backupSheet); };
   A.import = () => $("importFile").click();
+  function backupSheet() {
+    const imp = bk.mode === "import", src = imp ? bk.raw : App.state;
+    return `<p class="eyebrow">${imp ? "Importar backup" : "Exportar backup"}</p><h2>${imp ? "O que importar?" : "O que incluir?"}</h2>
+      <p class="muted small" style="margin-top:6px">${imp ? "As partes marcadas <b>substituem</b> as atuais. As desmarcadas ficam como estão." : "Marque as partes que vão para o arquivo."}</p>
+      ${BK.map((g) => { const has = !imp || g.keys.some((k) => k in src); return `<button type="button" class="opt-row" data-act="bk-sel" data-id="${g.id}" aria-pressed="${!!bk.sel[g.id] && has}" ${has ? "" : "disabled"}>
+        <span>${esc(g.label)}<i class="muted small" style="display:block;font-style:normal">${has ? esc(g.info(src)) : "não está neste arquivo"}</i></span><i class="tick">${CHECK}</i></button>`; }).join("")}
+      <button type="button" class="btn primary" data-act="bk-go" ${BK.some((g) => bk.sel[g.id] && (!imp || g.keys.some((k) => k in src))) ? "" : "disabled"}>${imp ? "Importar partes marcadas" : "Baixar backup"}</button>
+      <button type="button" class="link" data-act="close">Cancelar</button>`;
+  }
+  A["bk-sel"] = (el) => { bk.sel[el.dataset.id] = !bk.sel[el.dataset.id]; App.refreshSheet(); };
+  A["bk-go"] = () => {
+    const chosen = BK.filter((g) => bk.sel[g.id]);
+    if (bk.mode === "export") {
+      const out = { app: "treinos-2027", version: 3, exportedAt: new Date().toISOString(), parts: chosen.map((g) => g.id) };
+      for (const g of chosen) for (const k of g.keys) out[k] = App.state[k];
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }));
+      a.download = `treinos-2027-backup${chosen.length < BK.length ? "-parcial" : ""}-${T.fmt(new Date())}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      if (chosen.length === BK.length) { App.state.lastBackup = new Date().toISOString(); App.state.backupSnooze = null; save(); }
+      App.closeSheet(); App.render(); App.toast("Backup baixado");
+      return;
+    }
+    const merged = { ...App.state };
+    for (const g of chosen) for (const k of g.keys) if (k in bk.raw) merged[k] = bk.raw[k];
+    App.state = T.normalizeState(merged);
+    save(); App.closeSheet(); App.render(); App.toast("Backup importado");
+  };
   $("importFile").addEventListener("change", (ev) => {
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = "";
@@ -571,13 +650,60 @@
     const r = new FileReader();
     r.onload = () => {
       try {
-        const next = T.normalizeState(JSON.parse(String(r.result)));
-        const n = Object.keys(next.days).length, nw = next.workouts.length;
-        if (confirm(`Substituir os dados atuais por ${n} check-ins e ${nw} treinos registrados deste arquivo?`)) { App.state = next; save(); App.render(); App.toast("Backup importado"); }
+        const raw = JSON.parse(String(r.result));
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("formato");
+        if (!BK.some((g) => g.keys.some((k) => k in raw))) throw new Error("vazio");
+        const norm = T.normalizeState(raw);
+        // só vale o que realmente veio no arquivo, já validado
+        bk = { mode: "import", sel: { treino: true, dieta: true, metas: true, prefs: true }, raw: Object.fromEntries(Object.keys(norm).filter((k) => k in raw).map((k) => [k, norm[k]])) };
+        App.openSheet(backupSheet);
       } catch (e) { alert("Não consegui ler esse arquivo. Use um backup exportado por este site."); }
     };
     r.readAsText(file);
   });
+
+  /* ---------- Lembrete de backup (só nos dados reais) ---------- */
+  App.backupCard = () => {
+    const st = App.state, n = st.prefs.backupDays;
+    if (App.isTest() || !n) return "";
+    const dates = Object.keys(st.days).concat(st.workouts.map((w) => w.date), st.cardio.map((c) => c.date), Object.keys(st.meals)).sort();
+    if (!dates.length) return "";
+    const real = App.realToday();
+    if (st.backupSnooze && st.backupSnooze >= real) return "";
+    const ref = st.lastBackup ? st.lastBackup.slice(0, 10) : dates[0];
+    const since = T.diffDays(ref, real);
+    if (since < n) return "";
+    return `<section class="card note"><p><b>${st.lastBackup ? "Faz " + since + " dias do último backup." : "Você ainda não fez backup dos seus dados."}</b> Eles ficam só neste aparelho.</p>
+      <div class="two-col" style="margin-top:10px"><button type="button" class="btn-sm primary" data-act="export">Fazer backup</button><button type="button" class="btn-sm" data-act="backup-snooze">Lembrar em 7 dias</button></div></section>`;
+  };
+  A["backup-snooze"] = () => { App.state.backupSnooze = T.addDays(App.realToday(), 7); save(); App.render(); };
+
+  /* ---------- Modo teste: começar vazio ou com cópia dos dados reais ---------- */
+  const REAL_KEY = "treinos2027:v1", TEST_KEY = "treinos2027:teste";
+  async function copyRealToTest() {
+    try {
+      const raw = localStorage.getItem(REAL_KEY);
+      if (raw) localStorage.setItem(TEST_KEY, raw); else localStorage.removeItem(TEST_KEY);
+    } catch (e) { storageOk = false; }
+    const blob = await App.pdfStore.get(REAL_KEY);
+    if (blob) await App.pdfStore.put(blob, TEST_KEY); else await App.pdfStore.del(TEST_KEY);
+  }
+  A["test-on"] = () => App.openSheet(() => {
+    const peek = App.peekTest();
+    return `<p class="eyebrow">Modo teste</p><h2>Como começar o teste?</h2>
+      <p class="muted small" style="margin-top:6px">${peek ? "Já existem dados de teste guardados (" + esc(peekText(peek)) + "). " : ""}O que você fizer no teste <b>nunca</b> altera os dados reais.</p>
+      ${peek ? '<button type="button" class="btn primary" data-act="tm-keep">Continuar com os dados de teste que já tenho</button>' : ""}
+      <button type="button" class="btn ${peek ? "secondary" : "primary"}" data-act="tm-empty">${peek ? "Apagar o teste e começar vazio" : "Começar vazio"}</button>
+      <button type="button" class="btn secondary" data-act="tm-copy">${peek ? "Substituir o teste por uma cópia dos meus dados reais" : "Começar com uma cópia dos meus dados reais"}</button>
+      <button type="button" class="link" data-act="close">Cancelar</button>`;
+  });
+  A["tm-keep"] = () => { App.closeSheet(); switchMode({ teste: true, hoje: null }); };
+  A["tm-empty"] = async () => { try { localStorage.removeItem(TEST_KEY); } catch (e) {} await App.pdfStore.del(TEST_KEY); App.closeSheet(); switchMode({ teste: true, hoje: null }); };
+  A["tm-copy"] = async () => { await copyRealToTest(); App.closeSheet(); switchMode({ teste: true, hoje: null }); };
+  A["test-recopy"] = async () => {
+    if (!confirm("Substituir os dados de teste por uma cópia dos seus dados reais de agora?")) return;
+    await copyRealToTest(); App.state = load(); App.render(); App.toast("Teste refeito com uma cópia dos dados reais");
+  };
 
   App.inputs["day-note"] = (el) => { const e = App.state.days[el.dataset.date]; if (e) { e.note = el.value.slice(0, 500); App.saveSoon(); } };
 
