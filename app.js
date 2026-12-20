@@ -118,11 +118,15 @@
     if (prev) panel.scrollTop = top;
   }
 
-  let toastTimer = null;
-  App.toast = (msg) => {
-    toastEl.textContent = msg; toastEl.hidden = false;
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2600);
+  let toastTimer = null, toastFn = null;
+  // App.toast("texto") ou App.toast("texto", { label: "Desfazer", fn }) — com botão o aviso fica mais tempo
+  App.toast = (msg, opts) => {
+    toastFn = opts && opts.fn ? opts.fn : null;
+    toastEl.innerHTML = `<span>${esc(msg)}</span>${toastFn ? `<button type="button" data-act="toast-act">${esc(opts.label || "Desfazer")}</button>` : ""}`;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; toastFn = null; }, toastFn ? 7000 : 2600);
   };
+  A["toast-act"] = () => { const f = toastFn; toastFn = null; toastEl.hidden = true; if (f) f(); };
 
   /* ---------- Nomes editáveis dos treinos ---------- */
   App.label = (type) => T.label(App.state, type);
@@ -141,14 +145,16 @@
   function toggleDay(date) {
     const st = App.state;
     if (!App.canEdit(date)) return;
-    if (st.days[date]) delete st.days[date];
-    else {
-      st.days[date] = { type: T.isType(T.planned(date).type) ? T.planned(date).type : "Outro", label: "", note: "" };
-      App.vibrate(18);
+    const old = st.days[date];
+    if (old) {
+      delete st.days[date];
+      save(); App.render();
+      App.toast("Treino desmarcado", { fn: () => { st.days[date] = old; save(); App.render(); } });
+      return;
     }
-    save();
-    if (!st.days[date] && App.ui.sheet) App.closeSheet();
-    App.render();
+    st.days[date] = { type: T.isType(T.planned(date).type) ? T.planned(date).type : "Outro", label: "", note: "" };
+    App.vibrate(18);
+    save(); App.render();
   }
   // Marca o dia como treinado (usado quando um treino é finalizado). Só dentro do plano.
   App.autoCheckin = (date, hint, label) => {
@@ -196,40 +202,14 @@
         <button type="button" class="link-inline" id="tpSave" data-act="tp-save-activity" style="margin-top:8px" ${canSaveActivity() ? "" : "hidden"}>Salvar este nome nos meus tipos</button>
         ${recents.length ? `<div class="chips" style="margin-top:10px">${recents.map((r) => `<button type="button" class="chip" data-act="tp-recent" data-label="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}` : ""}
       <button type="button" class="btn primary" id="tpDone" data-act="tp-done" ${needName ? "disabled" : ""}>${CHECK} ${plan ? "Salvar plano" : e ? "Salvar alteração" : "Concluído"}</button>
-      ${plan && ov ? '<button type="button" class="btn secondary" data-act="plan-clear" data-date="' + tp.date + '">Voltar ao padrão da semana</button>' : ""}
+      ${plan && ov ? '<button type="button" class="btn secondary" data-act="plan-clear" data-close="1" data-date="' + tp.date + '">Voltar ao padrão da semana</button>' : ""}
       <button type="button" class="link" data-act="close">Cancelar</button>`;
   }
 
   /* ---------- Telas: Hoje ---------- */
   function workoutOf(date) { return App.state.workouts.filter((w) => w.date === date); }
 
-  function trainCard(S, date) {
-    const st = App.state, t = App.today(), p = T.planned(date);
-    const isToday = date === t, future = date > t;
-    const note = "";
-    const e = st.days[date], ws = workoutOf(date), cs = st.cardio.filter((c) => c.date === date);
-    const lw = ws[ws.length - 1], lc = cs[cs.length - 1];
-    const logged = (lw ? `<button type="button" class="logged" data-act="wk-detail" data-id="${esc(lw.id)}">${CHECK}<span>Treino registrado · ${T.workoutStats(lw).sets} séries</span><i>ver</i></button>` : "")
-      + (lc ? `<button type="button" class="logged" data-act="cd-detail" data-id="${esc(lc.id)}">${CHECK}<span>Cardio registrado · ${esc(lc.kind === "Outro" && lc.name ? lc.name : App.label(lc.kind))}${lc.minutes ? " · " + lc.minutes + " min" : ""}</span><i>ver</i></button>` : "");
-    let action;
-    if (e) {
-      action = `<div class="done-state">${CHECK} Treino feito · ${esc(App.dayLabel(e))}</div>
-        ${T.CARDIO_KINDS.includes(e.type) && !lc ? `<button type="button" class="btn secondary" data-act="cd-new" data-kind="${esc(e.type)}" data-name="${esc(e.label || "")}" data-date="${date}">Registrar detalhes do cardio (tempo, distância)</button>` : ""}
-        <textarea data-input="day-note" data-date="${date}" maxlength="500" rows="2" placeholder="Anotação do treino (opcional)" aria-label="Anotação do treino" class="meal-text" style="margin-top:12px">${esc(e.note)}</textarea>
-        <div class="link-row"><button type="button" class="link" data-act="tp-open" data-date="${date}">Alterar treino</button>
-        <button type="button" class="link" data-act="toggle" data-date="${date}">Desfazer</button></div>`;
-    } else if (future) {
-      action = `<button type="button" class="btn primary" data-act="tp-plan" data-date="${date}">${p.custom ? "Mudar o treino programado" : "Programar treino deste dia"}</button>
-        ${p.custom ? `<button type="button" class="link" data-act="plan-clear" data-date="${date}">Voltar ao padrão da semana</button>` : ""}`;
-    } else {
-      action = `<button type="button" class="btn primary" data-act="tp-open" data-date="${date}">${CHECK} ${isToday ? "Marcar treino de hoje" : "Marcar treino deste dia"}</button>
-        <div class="link-row"><button type="button" class="link" data-act="tp-plan" data-date="${date}">Mudar o planejado</button>${p.custom ? `<button type="button" class="link" data-act="plan-clear" data-date="${date}">Padrão da semana</button>` : ""}</div>`;
-    }
-    return note + `<section class="card"><p class="label">${p.custom ? "Treino programado" : T.inPlan(date) ? "Treino planejado" : "Treino da semana"}</p>
-      <h2>${esc(p.name)}</h2>${p.time ? `<p class="muted small" style="margin-top:2px">${esc(p.time)}</p>` : ""}
-      ${logged}${action}</section>`;
-  }
-  App.trainCard = trainCard;
+  App.workoutOf = workoutOf;
 
   function activeCard() {
     const a = App.state.active;
@@ -257,7 +237,7 @@
       <div class="week">${Array.from({ length: STRIP }, (_, i) => {
         const date = T.addDays(start, i), dt = T.parse(date), p = T.planned(date), ev = T.eventsOn(st, date).length;
         const done = !!st.days[date] && date <= t;
-        const cls = ["day", done ? "done" : "", date === t ? "today" : "", date === ref ? "sel" : "", !done && date >= t && !p.rest ? "plan" : "", ev ? "ev" : "", App.holiday(date) ? "hol" : ""].filter(Boolean).join(" ");
+        const cls = ["day", done ? "done" : "", date === t ? "today" : "", date === ref ? "sel" : "", !done && date >= t && !p.rest ? "plan" : "", ev ? "ev" : "", App.holiday(date) ? (App.holiday(date).kind === "feriado" ? "hol" : "hol hol-soft") : ""].filter(Boolean).join(" ");
         return `<button type="button" class="${cls}" data-act="sel-day" data-date="${date}" aria-pressed="${date === ref}"
           aria-label="${esc(longDate(date))}${done ? ", treino feito" : ""}${ev ? ", com compromissos" : ""}${App.holiday(date) ? ", " + esc(App.holiday(date).name) : ""}">
           <span>${esc(WEEKDAYS[dt.getDay()].slice(0, 3))}</span><span class="dot">${done ? CHECK : dt.getDate()}</span></button>`;
@@ -296,7 +276,7 @@
   App.views.hoje = (S) => {
     const t = App.today(), d = App.ui.sel && App.ui.sel !== t ? App.ui.sel : t;
     const isToday = d === t;
-    return `<header class="top"><p class="eyebrow">${esc(longDate(d))}${isToday ? " · hoje" : ""}</p><h1>${isToday ? "Hoje" : d < t ? "Dia passado" : "Dia programado"}</h1></header>${activeCard()}${App.backupCard ? App.backupCard() : ""}${App.shown("hoje.semana") ? weekCard(S, d) : ""}${App.dayAgenda ? App.dayAgenda(S, d) : trainCard(S, d)}${isToday && App.shown("hoje.dieta") ? dietCard(t) : ""}${App.shown("hoje.metas") && App.goalsCard ? App.goalsCard() : ""}${App.shown("hoje.ano") ? yearCard(S) : ""}`;
+    return `<header class="top"><p class="eyebrow">${esc(longDate(d))}${isToday ? " · hoje" : ""}</p><h1>${isToday ? "Hoje" : d < t ? "Dia passado" : "Dia programado"}</h1></header>${activeCard()}${App.backupCard ? App.backupCard() : ""}${App.shown("hoje.semana") ? weekCard(S, d) : ""}${App.dayAgenda(S, d)}${isToday && App.shown("hoje.dieta") ? dietCard(t) : ""}${App.shown("hoje.metas") && App.goalsCard ? App.goalsCard() : ""}${App.shown("hoje.ano") ? yearCard(S) : ""}`;
   };
   A["sel-day"] = (el) => { App.ui.sel = el.dataset.date === App.today() ? null : el.dataset.date; App.render(); };
   A["week-nav"] = (el) => {
@@ -335,7 +315,7 @@
         aria-label="${esc(longDate(date))}${hol ? ", " + esc(hol.name) : ""}${done ? ", treino feito" : ""}${planned ? ", treino programado" : ""}${evs.length ? ", " + evs.length + " compromissos" : ""}"><span class="n">${d}</span><span class="dots">${dots}</span></button>`;
     }
     const holList = [];
-    for (let d = 1; d <= days; d++) { const date = `${cal.y}-${mm}-${String(d).padStart(2, "0")}`, h = App.holiday(date); if (h) holList.push(`${String(d).padStart(2, "0")} · ${esc(h.name)}`); }
+    for (let d = 1; d <= days; d++) { const date = `${cal.y}-${mm}-${String(d).padStart(2, "0")}`, h = App.holiday(date); if (h) holList.push(`<b class="${h.kind === "feriado" ? "" : "soft"}">${String(d).padStart(2, "0")}</b> · ${esc(window.Holidays.display(h))}`); }
     return `<div class="cal-tools"><button type="button" class="btn-sm primary" data-act="ev-new" data-date="${t}">+ Compromisso</button>
         <button type="button" class="btn-sm" data-act="week-plan" data-date="${T.addDays(t, -T.dow(t))}">Programar a semana</button>
         <button type="button" class="btn-sm" data-act="cal-today">Hoje</button></div>
@@ -345,7 +325,7 @@
         <button type="button" class="icon-btn" data-act="cal" data-dir="1" aria-label="Próximo mês" ${calIdx(cal) >= calIdx(calMax) ? "disabled" : ""}><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
       </div>
       <div class="cal big">${WD_LETTER.map((l) => `<span class="wd">${l}</span>`).join("")}${cells}</div>
-      <div class="legend" style="margin-top:12px"><span><i style="background:var(--accent)"></i>treino feito</span><span><i class="d-plan lg"></i>treino programado</span><span><i class="d-ev lg"></i>compromisso</span>${App.state.prefs.showHolidays ? '<span><i class="d-hol lg"></i>feriado</span>' : ""}</div>
+      <div class="legend" style="margin-top:12px"><span><i style="background:var(--accent)"></i>treino feito</span><span><i class="d-plan lg"></i>treino programado</span><span><i class="d-ev lg"></i>compromisso</span>${App.state.prefs.showHolidays ? '<span><i class="hol-fill"></i>feriado</span><span><i class="hol-ring"></i>ponto facultativo</span>' : ""}</div>
       ${holList.length ? `<div class="hol-list">${holList.map((h) => `<span>${h}</span>`).join("")}</div>` : ""}</section>
       <p class="muted small" style="padding:0 4px">Toque em um dia para ver tudo dele: treino (feito ou programado), metas e compromissos. Você pode registrar dias passados e programar dias futuros. Toque no nome do mês para pular para outro mês ou ano.</p>`;
   }
@@ -559,7 +539,11 @@
   A.open = (el) => { const d = el.dataset.date; if (App.canPlan(d)) App.openDay(d); };
   A["tp-open"] = (el) => App.openTrainPicker(el.dataset.date, "done");
   A["tp-plan"] = (el) => App.openTrainPicker(el.dataset.date, "plan");
-  A["plan-clear"] = (el) => { delete App.state.plans[el.dataset.date]; save(); if (App.ui.sheet) App.closeSheet(); App.render(); App.toast("De volta ao padrão da semana"); };
+  A["plan-clear"] = (el) => {
+    const d = el.dataset.date, old = App.state.plans[d];
+    delete App.state.plans[d]; save(); if (el.dataset.close && App.ui.sheet) App.closeSheet(); App.render();
+    App.toast("Programação removida", old ? { fn: () => { App.state.plans[d] = old; save(); App.render(); } } : undefined);
+  };
   A["tp-sel"] = (el) => {
     if (!(T.isType(el.dataset.type) || (tp.mode === "plan" && el.dataset.type === T.REST))) return;
     tp.type = el.dataset.type; App.refreshSheet();

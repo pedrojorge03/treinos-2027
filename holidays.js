@@ -30,7 +30,7 @@
       else list[date] = { name, kind };
     };
     const E = easter(y);
-    add(iso(y, 1, 1), "Confraternização Universal", "feriado");
+    add(iso(y, 1, 1), "Ano Novo", "feriado");
     add(plus(E, -48), "Carnaval", "facultativo");
     add(plus(E, -47), "Carnaval", "facultativo");
     add(plus(E, -46), "Quarta-feira de Cinzas", "facultativo");
@@ -56,6 +56,8 @@
     return year(Number(date.slice(0, 4)), !!(opts && opts.df))[date] || null;
   }
   const KIND_NAME = { feriado: "Feriado", facultativo: "Ponto facultativo", data: "Data comemorativa" };
+  // Nome para mostrar: feriado de verdade só o nome; os outros levam o tipo entre parênteses
+  const display = (h) => (h.kind === "feriado" ? h.name : `${h.name} (${KIND_NAME[h.kind].toLowerCase()})`);
 
-  return { on, year, easter, KIND_NAME };
+  return { on, year, easter, KIND_NAME, display };
 });

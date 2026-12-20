@@ -235,15 +235,16 @@
       let id = str(e.id, 40) || "e" + out.length;
       while (ids.has(id)) id += "x";
       ids.add(id);
-      const done = {};
+      const done = {}, skip = {};
       if (e.done && typeof e.done === "object") for (const d of Object.keys(e.done).slice(0, 2000)) if (isValidDate(d) && e.done[d] === true) done[d] = true;
+      if (e.skip && typeof e.skip === "object") for (const d of Object.keys(e.skip).slice(0, 2000)) if (isValidDate(d) && e.skip[d] === true) skip[d] = true;
       out.push({ id, title, date: e.date, time: /^([01]\d|2[0-3]):[0-5]\d$/.test(e.time) ? e.time : "", note: str(e.note, 300),
-        repeat: REPEATS.includes(e.repeat) ? e.repeat : "none", until: isValidDate(e.until) && e.until >= e.date ? e.until : null, done });
+        repeat: REPEATS.includes(e.repeat) ? e.repeat : "none", until: isValidDate(e.until) && e.until >= e.date ? e.until : null, done, skip });
     }
     return out;
   }
   function occurs(ev, date) {
-    if (date < ev.date || (ev.until && date > ev.until)) return false;
+    if (date < ev.date || (ev.until && date > ev.until) || (ev.skip && ev.skip[date])) return false;
     if (ev.repeat === "none") return date === ev.date;
     if (ev.repeat === "daily") return true;
     if (ev.repeat === "weekly") return diffDays(ev.date, date) % 7 === 0;
@@ -253,6 +254,13 @@
   function eventsOn(state, date) {
     return (state.events || []).filter((e) => occurs(e, date)).map((e) => ({ event: e, date, done: !!e.done[date] }))
       .sort((a, b) => (a.event.time && b.event.time ? (a.event.time < b.event.time ? -1 : a.event.time > b.event.time ? 1 : 0) : a.event.time ? -1 : b.event.time ? 1 : 0));
+  }
+  // Esconde só um dia de um compromisso que se repete (ou o dia inteiro se ele não repete)
+  function skipEventDate(state, id, date) {
+    const e = (state.events || []).find((x) => x.id === id);
+    if (!e || !occurs(e, date)) return false;
+    (e.skip || (e.skip = {}))[date] = true;
+    return true;
   }
   function toggleEventDone(state, id, date) {
     const e = (state.events || []).find((x) => x.id === id);
@@ -722,7 +730,7 @@
   }
 
   const plan = (st) => planOf(st);
-  return { cardioKinds, labelsInUse, deleteCardioKind, restoreCardioKinds, addActivity, renameActivity, deleteActivity, eventsOn, toggleEventDone, restoreDefaultRoutines, REPEATS, use, plan, gymTypes, allTypes, isType, REST, DEFAULT_PLAN, DEFAULT_SCHEDULE, PREF_DEFAULTS, HIDE_KEYS, addRoutine, deleteRoutine, MIN_DATE, GOAL_KINDS, PERIODS, AUTOS, PLAN_START, PLAN_END, DEFAULT_GOAL, TYPES, CARDIO_KINDS, GYM_TYPES, NAME_MAX, SCHEDULE, SET_TYPES, MEAL_STATUS, EX_GROUPS, DEFAULT_MEALS,
+  return { skipEventDate, cardioKinds, labelsInUse, deleteCardioKind, restoreCardioKinds, addActivity, renameActivity, deleteActivity, eventsOn, toggleEventDone, restoreDefaultRoutines, REPEATS, use, plan, gymTypes, allTypes, isType, REST, DEFAULT_PLAN, DEFAULT_SCHEDULE, PREF_DEFAULTS, HIDE_KEYS, addRoutine, deleteRoutine, MIN_DATE, GOAL_KINDS, PERIODS, AUTOS, PLAN_START, PLAN_END, DEFAULT_GOAL, TYPES, CARDIO_KINDS, GYM_TYPES, NAME_MAX, SCHEDULE, SET_TYPES, MEAL_STATUS, EX_GROUPS, DEFAULT_MEALS,
     parse, fmt, isValidDate, diffDays, addDays, dow, planned, inPlan, clampGoal, slug,
     normalizeState, normalizeDiet, normalizeWorkout, stats, weekFor,
     setVolume, workoutStats, previousSets, exerciseHistory, lastWorkoutNamed, lastWorkoutFor, label, renameRoutine, cardioTotals, activityName, finishWorkout, workoutTotals,

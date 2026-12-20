@@ -3,7 +3,38 @@
   "use strict";
   const App = window.App, T = App.T, A = App.actions, esc = App.esc, G = window.Goals;
   const CHECK = App.CHECK;
+  const $ = (id) => document.getElementById(id);
   const fmt = (n) => (n === null || n === undefined ? "—" : Number(n).toLocaleString("pt-BR", { maximumFractionDigits: 2 }));
+
+  /* ---------- linhas padronizadas: tudo do dia tem o mesmo tamanho e o mesmo jeito ---------- */
+  const PENCIL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>';
+  const TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10 11v5M14 11v5"/></svg>';
+  const icon = (act, attrs, label, svg, extra) => `<button type="button" class="aicon${extra ? " " + extra : ""}" data-act="${act}" ${attrs} aria-label="${esc(label)}">${svg}</button>`;
+  const row = (cls, check, main, acts) => `<div class="arow${cls ? " " + cls : ""}">${check}<div class="amain">${main}</div><div class="aacts">${acts || ""}</div></div>`;
+  const title = (b, i) => `<b>${esc(b)}</b>${i ? `<i>${esc(i)}</i>` : ""}`;
+
+  function holidayRow(date) {
+    const h = App.holiday(date);
+    return h ? row("hol", '<span class="acheck hol" aria-hidden="true"></span>', title(h.name, window.Holidays.KIND_NAME[h.kind])) : "";
+  }
+
+  function trainRows(date) {
+    const st = App.state, t = App.today(), p = T.planned(date), e = st.days[date], future = date > t;
+    const cs = st.cardio.filter((c) => c.date === date), lc = cs[cs.length - 1];
+    const ws = st.workouts.filter((w) => w.date === date), lw = ws[ws.length - 1];
+    const sub = e ? "Treino feito" : p.rest ? (p.custom ? "Descanso programado" : "Descanso · rotina da semana") : (p.custom ? "Treino programado" : "Rotina da semana") + (p.time ? " · " + p.time : "");
+    const check = e ? `<button type="button" class="acheck on" data-act="toggle" data-date="${date}" aria-label="Desmarcar treino feito">${CHECK}</button>`
+      : future ? '<span class="acheck off" aria-hidden="true"></span>'
+      : `<button type="button" class="acheck" data-act="tp-open" data-date="${date}" aria-label="Marcar treino como feito"></button>`;
+    const acts = icon(e ? "tp-open" : "tp-plan", `data-date="${date}"`, e ? "Alterar o treino feito" : "Programar ou mudar o treino", PENCIL)
+      + (e ? icon("toggle", `data-date="${date}"`, "Excluir o treino feito", TRASH, "del") : p.custom ? icon("plan-clear", `data-date="${date}"`, "Excluir a programação", TRASH, "del") : "");
+    let extra = "";
+    if (lw) extra += `<button type="button" class="alink" data-act="wk-detail" data-id="${esc(lw.id)}">Treino registrado · ${T.workoutStats(lw).sets} séries ›</button>`;
+    if (lc) extra += `<button type="button" class="alink" data-act="cd-detail" data-id="${esc(lc.id)}">Cardio registrado · ${esc(lc.kind === "Outro" && lc.name ? lc.name : App.label(lc.kind))}${lc.minutes ? " · " + lc.minutes + " min" : ""} ›</button>`;
+    if (e && T.CARDIO_KINDS.includes(e.type) && !lc) extra += `<button type="button" class="alink" data-act="cd-new" data-kind="${esc(e.type)}" data-name="${esc(e.label || "")}" data-date="${date}">Registrar detalhes do cardio (tempo e distância) ›</button>`;
+    if (e) extra += `<textarea data-input="day-note" data-date="${date}" maxlength="500" rows="2" placeholder="Anotação do treino (opcional)" aria-label="Anotação do treino" class="anote">${esc(e.note)}</textarea>`;
+    return row(e ? "done" : "", check, title(e ? App.dayLabel(e) : p.name, sub), acts) + (extra ? `<div class="aextra">${extra}</div>` : "");
+  }
 
   /* ---------- metas do dia ---------- */
   function goalLine(g, v, date) {
@@ -16,45 +47,43 @@
     }
     return v.current === null ? `Meta ${fmt(g.target)}${u} · sem registros` : `${fmt(v.current)}${u} · meta ${fmt(g.target)}${u}`;
   }
-  function goalsSection(date) {
+  function goalRows(date) {
     if (!App.shown("agenda.metas")) return "";
     const st = App.state, t = App.today();
     const list = st.goals.filter((g) => g.status === "active" && g.agenda !== false && g.start <= date && (!g.end || date <= g.end));
-    if (!list.length) return "";
     const canLog = date <= t;
-    return `<section class="card"><p class="label">Metas do dia</p>${list.map((g) => {
+    return list.map((g) => {
       const v = G.view(st, g, g.kind === "count" ? date : date > t ? t : date);
-      const ok = g.kind === "count" ? v.periodHit : v.done;
-      const id = esc(g.id);
-      const acts = !canLog || g.status !== "active" ? "" : g.kind === "streak"
-        ? (date >= g.start ? `<button type="button" class="btn-sm" data-act="goal-log" data-id="${id}" data-date="${date}">Recaí</button>` : "")
-        : g.kind === "count" ? (g.auto ? "" : `<button type="button" class="btn-sm" data-act="goal-plus" data-id="${id}" data-date="${date}">+1</button><button type="button" class="btn-sm" data-act="goal-log" data-id="${id}" data-date="${date}" aria-label="Registrar quantidade">…</button>`)
-        : `<button type="button" class="btn-sm" data-act="goal-log" data-id="${id}" data-date="${date}">Registrar</button>`;
-      return `<div class="grow${ok ? " ok" : ""}"><button type="button" class="grow-main" data-act="goal-open" data-id="${id}"><span class="gtick">${ok ? CHECK : ""}</span><span><b>${esc(g.name)}</b><i>${esc(goalLine(g, v, date))}</i></span></button><div class="grow-acts">${acts}</div></div>`;
-    }).join("")}</section>`;
+      const ok = g.kind === "count" ? v.periodHit : v.done, id = esc(g.id);
+      const btn = (act, label, text) => `<button type="button" class="abtn" data-act="${act}" data-id="${id}" data-date="${date}" aria-label="${esc(label)}">${text}</button>`;
+      const acts = !canLog ? "" : g.kind === "streak" ? (date >= g.start ? btn("goal-log", "Registrar recaída", "Recaí") : "")
+        : g.kind === "count" ? (g.auto ? "" : btn("goal-plus", "Somar 1", "+1") + btn("goal-log", "Registrar quantidade", "…")) : btn("goal-log", "Registrar valor", "Registrar");
+      return row(ok ? "done" : "", `<span class="acheck${ok ? " on" : ""} static" aria-hidden="true">${ok ? CHECK : ""}</span>`,
+        `<button type="button" class="alink-main" data-act="goal-open" data-id="${id}">${title(g.name, goalLine(g, v, date))}</button>`, acts);
+    }).join("");
   }
 
   /* ---------- compromissos ---------- */
   const REPEAT_TXT = { none: "", daily: "todo dia", weekly: "toda semana", monthly: "todo mês" };
-  function eventsSection(date) {
+  function eventRows(date) {
     if (!App.shown("agenda.eventos")) return "";
-    const list = T.eventsOn(App.state, date);
-    return `<section class="card"><div class="row"><p class="label" style="margin:0">Compromissos</p><button type="button" class="link-inline" data-act="ev-new" data-date="${date}">+ Adicionar</button></div>
-      ${list.length ? list.map(({ event: e, done }) => `<div class="evrow${done ? " done" : ""}"><button type="button" class="ev-check" data-act="ev-toggle" data-id="${esc(e.id)}" data-date="${date}" aria-pressed="${done}" aria-label="Concluir ${esc(e.title)}">${CHECK}</button>
-        <button type="button" class="ev-main" data-act="ev-edit" data-id="${esc(e.id)}" data-date="${date}"><b>${esc(e.title)}</b><i>${[e.time, REPEAT_TXT[e.repeat], e.note].filter(Boolean).map(esc).join(" · ")}</i></button></div>`).join("")
-        : '<p class="muted small" style="margin-top:10px">Nenhum compromisso neste dia. Reunião, consulta, tarefa… Toque em Adicionar.</p>'}</section>`;
+    return T.eventsOn(App.state, date).map(({ event: e, done }) => {
+      const id = esc(e.id), sub = [e.time, REPEAT_TXT[e.repeat], e.note].filter(Boolean).join(" · ");
+      return row(done ? "done" : "", `<button type="button" class="acheck${done ? " on" : ""}" data-act="ev-toggle" data-id="${id}" data-date="${date}" aria-pressed="${done}" aria-label="Concluir ${esc(e.title)}">${done ? CHECK : ""}</button>`,
+        `<button type="button" class="alink-main" data-act="ev-edit" data-id="${id}" data-date="${date}">${title(e.title, sub)}</button>`,
+        icon("ev-edit", `data-id="${id}" data-date="${date}"`, "Editar " + e.title, PENCIL) + icon("ev-del", `data-id="${id}" data-date="${date}"`, "Excluir " + e.title, TRASH, "del"));
+    }).join("");
   }
 
   /* ---------- o dia inteiro ---------- */
-  function holidayBanner(date) {
-    const h = App.holiday(date);
-    return h ? `<section class="card holiday"><p class="label" style="margin:0">${esc(window.Holidays.KIND_NAME[h.kind])}</p><h2 style="margin-top:2px">${esc(h.name)}</h2></section>` : "";
-  }
-  App.dayAgenda = (S, date) => holidayBanner(date) + App.trainCard(S, date) + goalsSection(date) + eventsSection(date);
+  App.dayAgenda = (S, date) => {
+    const add = App.shown("agenda.eventos") ? `<button type="button" class="abtn" data-act="ev-new" data-date="${date}">+ Compromisso</button>` : "";
+    return `<section class="card agenda"><div class="row"><p class="label" style="margin:0">Agenda do dia</p>${add}</div>
+      <div class="alist">${holidayRow(date)}${trainRows(date)}${goalRows(date)}${eventRows(date)}</div></section>`;
+  };
 
   App.openDay = (date) => App.openSheet(() => {
-    const S = T.stats(App.state, App.today());
-    const t = App.today();
+    const S = T.stats(App.state, App.today()), t = App.today();
     return `<p class="eyebrow">${esc(App.longDate(date))}${date === t ? " · hoje" : date < t ? " · passado" : " · futuro"}</p><h2>Agenda do dia</h2>
       <div style="margin-top:12px">${App.dayAgenda(S, date)}</div>
       <button type="button" class="btn secondary" data-act="day-in-hoje" data-date="${date}">Abrir este dia em Hoje</button>
@@ -65,11 +94,11 @@
   /* ---------- formulário de compromisso ---------- */
   let ef = null; // { id, title, date, time, repeat, until, note }
   const newId = () => "e" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-  A["ev-new"] = (el) => { ef = { id: null, title: "", date: el.dataset.date || App.today(), time: "", repeat: "none", until: "", note: "" }; App.openSheet(eventSheet, { tall: true }); };
+  A["ev-new"] = (el) => { ef = { id: null, occ: null, title: "", date: el.dataset.date || App.today(), time: "", repeat: "none", until: "", note: "" }; App.openSheet(eventSheet, { tall: true }); };
   A["ev-edit"] = (el) => {
     const e = App.state.events.find((x) => x.id === el.dataset.id);
     if (!e) return;
-    ef = { id: e.id, title: e.title, date: e.date, time: e.time, repeat: e.repeat, until: e.until || "", note: e.note };
+    ef = { id: e.id, occ: el.dataset.date || e.date, title: e.title, date: e.date, time: e.time, repeat: e.repeat, until: e.until || "", note: e.note };
     App.openSheet(eventSheet, { tall: true });
   };
   function eventSheet() {
@@ -103,11 +132,34 @@
     if (old) st.events[st.events.indexOf(old)] = clean; else st.events.push(clean);
     App.save(); App.closeSheet(); App.render(); App.toast("Compromisso salvo");
   };
-  A["ef-delete"] = () => {
-    if (!confirm("Excluir este compromisso?")) return;
-    App.state.events = App.state.events.filter((x) => x.id !== ef.id);
-    App.save(); App.closeSheet(); App.render(); App.toast("Compromisso excluído");
+  // Excluir compromisso: um toque, com "Desfazer". Se ele se repete, pergunta se é só este dia ou todos.
+  let evDel = null; // { id, date }
+  function removeEvent(id) {
+    const st = App.state, i = st.events.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    const [e] = st.events.splice(i, 1);
+    App.save(); App.render();
+    App.toast("Compromisso excluído", { fn: () => { st.events.splice(Math.min(i, st.events.length), 0, e); App.save(); App.render(); } });
+  }
+  function askDelete(id, date, fromForm) {
+    const e = App.state.events.find((x) => x.id === id);
+    if (!e) return;
+    if (e.repeat === "none") { if (fromForm && App.ui.sheet) App.closeSheet(); removeEvent(id); return; }
+    evDel = { id, date };
+    App.openSheet(() => `<p class="eyebrow">${esc(App.longDate(evDel.date))}</p><h2>Excluir compromisso repetido</h2><p class="muted small" style="margin-top:6px">“${esc(e.title)}” se repete (${esc(REPEAT_TXT[e.repeat])}).</p>
+      <button type="button" class="btn secondary" data-act="ev-del-one">Só este dia (${esc(App.shortDate(evDel.date))})</button>
+      <button type="button" class="btn danger" data-act="ev-del-all">Todas as repetições</button>
+      <button type="button" class="link" data-act="close">Cancelar</button>`);
+  }
+  A["ev-del"] = (el) => askDelete(el.dataset.id, el.dataset.date);
+  A["ef-delete"] = () => askDelete(ef.id, ef.occ || ef.date, true);
+  A["ev-del-one"] = () => {
+    const { id, date } = evDel, e = App.state.events.find((x) => x.id === id);
+    if (!e || !T.skipEventDate(App.state, id, date)) return;
+    App.closeSheet(); App.save(); App.render();
+    App.toast("Compromisso excluído neste dia", { fn: () => { delete e.skip[date]; App.save(); App.render(); } });
   };
+  A["ev-del-all"] = () => { const { id } = evDel; App.closeSheet(); removeEvent(id); };
   A["ev-toggle"] = (el) => { if (T.toggleEventDone(App.state, el.dataset.id, el.dataset.date)) App.vibrate(12); App.save(); App.render(); };
 
   /* ---------- programar a semana ---------- */

@@ -452,3 +452,45 @@ main, .card, .sheet .panel, .workout .wk-body { min-width: 0; }
 .hist-month { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin: 18px 0 2px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .hist-month b { font-size: .98rem; } .hist-month span { color: var(--muted); font-size: .78rem; text-align: right; }
 .hist-month:first-of-type { margin-top: 14px; }
+
+/* ===== Agenda do dia: todas as linhas com o mesmo tamanho e jeito ===== */
+.alist { margin-top: 4px; }
+.alist > :last-child { border-bottom: 0; }
+.arow { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.acheck { flex: 0 0 28px; width: 28px; height: 28px; border-radius: 50%; border: 2px solid #4a505c; background: transparent; display: grid; place-items: center; color: #fff; }
+.acheck svg { width: 16px; height: 16px; stroke-width: 3.5; }
+.acheck.on { background: var(--accent); border-color: var(--accent); }
+.acheck.off { border-style: dashed; border-color: var(--line); }
+.acheck.static { cursor: default; } .arow.done .acheck.static.on { background: var(--good); border-color: var(--good); }
+.acheck.hol { border: 0; background: #ffb84d; }
+.amain { flex: 1; min-width: 0; }
+.amain b { display: block; font-size: .98rem; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.amain i { display: block; font-style: normal; color: var(--muted); font-size: .8rem; margin-top: 1px; }
+.arow.done .amain b { color: var(--muted); }
+.alink-main { display: block; width: 100%; min-height: 40px; text-align: left; }
+.aacts { display: flex; gap: 2px; flex-shrink: 0; align-items: center; }
+.aicon { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: var(--muted); background: transparent; }
+.aicon svg { width: 20px; height: 20px; } .aicon:active { background: var(--card-2); }
+.aicon.del { color: #ff8179; }
+.abtn { min-height: 36px; padding: 0 12px; border-radius: 10px; background: var(--card-2); font-weight: 600; font-size: .85rem; color: var(--text); white-space: nowrap; }
+.aextra { display: flex; flex-direction: column; gap: 6px; padding: 0 0 12px 40px; border-bottom: 1px solid var(--line); }
+.alink { text-align: left; min-height: 32px; color: var(--accent); font-weight: 600; font-size: .85rem; }
+.anote { width: 100%; min-height: 48px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card-2); color: var(--text); resize: vertical; font: inherit; font-size: 16px; }
+.anote:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.toast { display: flex; align-items: center; gap: 14px; }
+.toast button { color: #7fb0ff; font-weight: 700; padding: 6px 4px; min-height: 36px; white-space: nowrap; }
+
+/* ===== Feriado de verdade: dia todo laranja. Ponto facultativo: só um pouco de laranja ===== */
+.cal .cell.hol:not(.hol-soft) { background: #ffb84d; border-color: transparent; color: #2a1800; }
+.cal .cell.hol:not(.hol-soft) .n { color: #2a1800; }
+.cal .cell.hol:not(.hol-soft).past { opacity: .8; }
+.cal .cell.hol:not(.hol-soft) .d-hol { display: none; }
+.cal .cell.hol:not(.hol-soft) .d-plan { box-shadow: inset 0 0 0 1.5px #2a1800; }
+.cal .cell.hol:not(.hol-soft) .d-ev { background: #4b2a8c; }
+.cal .cell.hol:not(.hol-soft).done { background: var(--accent); box-shadow: inset 0 0 0 3px #ffb84d; opacity: 1; }
+.cal .cell.hol:not(.hol-soft).done .n { color: #fff; }
+.legend .hol-fill, .legend .hol-ring { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.legend .hol-fill { background: #ffb84d; } .legend .hol-ring { border: 2px solid #ffb84d; }
+.hol-list b { color: #ffb84d; font-weight: 800; } .hol-list b.soft { color: #ffd59a; font-weight: 600; }
+.day.hol:not(.hol-soft):not(.done) .dot { background: #ffb84d; color: #2a1800; box-shadow: none; }
+.day.hol.hol-soft:not(.done) .dot { box-shadow: inset 0 0 0 2px #ffb84d; }
