@@ -219,21 +219,26 @@
       <button type="button" class="btn-sm primary" data-act="wk-open">Continuar</button></div></section>`;
   }
 
-  // Faixa de 5 dias (cabe em qualquer celular); as setas andam de 5 em 5 dias
-  const STRIP = 5;
-  const stripStart = () => App.ui.strip || T.addDays(App.today(), -2);
+  // Faixa da semana (dom–sáb): cabem 5 dias na tela; arrastar com o dedo mostra sexta e sábado.
+  // As setas (e deslizar além da borda) sempre pulam para uma semana que começa no domingo.
+  const STRIP = 7, VISIBLE = 5;
+  const sundayOf = (date) => T.addDays(date, -T.dow(date));
+  const offFor = (date) => Math.max(0, Math.min(STRIP - VISIBLE, T.dow(date) - (VISIBLE - 1))); // deslocamento que deixa o dia visível
+  const stripStart = () => App.ui.strip || sundayOf(App.today());
+  const stripOff = () => (App.ui.strip ? App.ui.stripOff || 0 : App.ui.stripOff != null ? App.ui.stripOff : offFor(App.today()));
+  App.stripTo = (date) => { App.ui.strip = sundayOf(date); App.ui.stripOff = offFor(date); };
   function weekCard(S, ref) {
     const t = App.today(), st = App.state, goal = S.goal;
     const start = stripStart(), last = T.addDays(start, STRIP - 1);
-    const W = T.weekFor(st, t, ref), hit = W.count >= goal;
+    const W = T.weekFor(st, t, start), hit = W.count >= goal;
     const weekThis = W.days.some((d) => d.today);
     const weekLabel = weekThis ? "esta semana" : `semana de ${shortDate(W.days[0].date)} a ${shortDate(W.days[6].date)}`;
     const msg = !weekThis && W.days[6].date < t ? `${W.count} de ${goal} treinos nessa semana` : hit ? "Meta da semana batida" : `Faltam ${goal - W.count} para a meta da semana`;
     const atHome = !App.ui.strip && !App.ui.sel;
     return `<section class="card"><div class="week-head">
-        <button type="button" class="icon-btn sm" data-act="week-nav" data-dir="-1" aria-label="5 dias antes"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <button type="button" class="icon-btn sm" data-act="week-nav" data-dir="-1" aria-label="Semana anterior"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
         <div><b>${shortDate(start)} a ${shortDate(last)}</b><span class="muted small">${weekLabel}: ${W.count}/${goal} treinos</span></div>
-        <button type="button" class="icon-btn sm" data-act="week-nav" data-dir="1" aria-label="5 dias depois"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+        <button type="button" class="icon-btn sm" data-act="week-nav" data-dir="1" aria-label="Próxima semana"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
       <div class="week">${Array.from({ length: STRIP }, (_, i) => {
         const date = T.addDays(start, i), dt = T.parse(date), p = T.planned(date), ev = T.eventsOn(st, date).length;
         const done = !!st.days[date] && date <= t;
@@ -279,12 +284,15 @@
     return `<header class="top"><p class="eyebrow">${esc(longDate(d))}${isToday ? " · hoje" : ""}</p><h1>${isToday ? "Hoje" : d < t ? "Dia passado" : "Dia programado"}</h1></header>${activeCard()}${App.backupCard ? App.backupCard() : ""}${App.shown("hoje.semana") ? weekCard(S, d) : ""}${App.dayAgenda(S, d)}${isToday && App.shown("hoje.dieta") ? dietCard(t) : ""}${App.shown("hoje.metas") && App.goalsCard ? App.goalsCard() : ""}${App.shown("hoje.ano") ? yearCard(S) : ""}`;
   };
   A["sel-day"] = (el) => { App.ui.sel = el.dataset.date === App.today() ? null : el.dataset.date; App.render(); };
-  A["week-nav"] = (el) => {
-    const start = T.addDays(stripStart(), STRIP * Number(el.dataset.dir)), mid = T.addDays(start, 2);
-    App.ui.strip = start; App.ui.sel = mid === App.today() ? null : mid; // o dia do meio fica selecionado
+  const weekGo = (dir) => {
+    const start = T.addDays(stripStart(), 7 * dir), t = App.today();
+    const hasToday = t >= start && t <= T.addDays(start, 6);
+    App.ui.strip = start; App.ui.stripOff = hasToday ? offFor(t) : 0;
+    App.ui.sel = hasToday ? null : start; // semana com hoje: seleciona hoje; senão, o domingo
     App.render();
   };
-  A["week-today"] = () => { App.ui.sel = null; App.ui.strip = null; App.render(); };
+  A["week-nav"] = (el) => weekGo(Number(el.dataset.dir));
+  A["week-today"] = () => { App.ui.sel = null; App.ui.strip = null; App.ui.stripOff = null; App.render(); };
 
   /* ---------- Telas: Progresso (calendário + estatísticas) ---------- */
   const calMin = { y: 2020, m: 0 }, calMax = { y: 2100, m: 11 };
@@ -524,6 +532,8 @@
     const S = T.stats(App.state, App.today());
     const fn = App.views[App.ui.tab];
     view.innerHTML = fn ? fn(S) : "";
+    const wk = view.querySelector(".week");
+    if (wk) wk.scrollLeft = stripOff() * (wk.scrollWidth / STRIP);
     renderTabs(); renderBanner(); renderSheet();
     if (App.renderWorkout) App.renderWorkout();
     document.body.classList.toggle("locked", App.ui.workoutOpen || !!App.ui.sheet);
@@ -726,6 +736,29 @@
   };
 
   App.inputs["day-note"] = (el) => { const e = App.state.days[el.dataset.date]; if (e) { e.note = el.value.slice(0, 500); App.saveSoon(); } };
+
+  // Faixa da semana: lembra o quanto foi arrastada e, ao deslizar além da borda, troca de semana.
+  document.addEventListener("scroll", (ev) => {
+    const el = ev.target;
+    if (!el || !el.classList || !el.classList.contains("week")) return;
+    App.ui.stripOff = Math.max(0, Math.min(STRIP - VISIBLE, Math.round(el.scrollLeft / (el.scrollWidth / STRIP))));
+  }, true);
+  let swipe = null;
+  document.addEventListener("touchstart", (ev) => {
+    const wk = ev.target.closest && ev.target.closest(".week");
+    if (!wk || ev.touches.length !== 1) { swipe = null; return; }
+    const max = wk.scrollWidth - wk.clientWidth;
+    swipe = { x: ev.touches[0].clientX, y: ev.touches[0].clientY, atStart: wk.scrollLeft <= 2, atEnd: wk.scrollLeft >= max - 2, wk };
+  }, { passive: true });
+  document.addEventListener("touchend", (ev) => {
+    const s0 = swipe; swipe = null;
+    if (!s0 || !ev.changedTouches.length) return;
+    const dx = ev.changedTouches[0].clientX - s0.x, dy = ev.changedTouches[0].clientY - s0.y;
+    if (Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    const max = s0.wk.scrollWidth - s0.wk.clientWidth;
+    if (dx < 0 && s0.atEnd && s0.wk.scrollLeft >= max - 2) weekGo(1);
+    else if (dx > 0 && s0.atStart && s0.wk.scrollLeft <= 2) weekGo(-1);
+  }, { passive: true });
 
   document.addEventListener("click", (ev) => {
     if (ev.target === sheetEl) { App.closeSheet(); return; }

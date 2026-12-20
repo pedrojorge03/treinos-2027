@@ -1,5 +1,5 @@
 /* Service worker: deixa o app abrir mesmo com sinal ruim (academia). Rede primeiro, com cache de reserva. */
-const CACHE = "treinos-v15";
+const CACHE = "treinos-v16";
 const CORE = ["./", "index.html", "style.css", "logic.js", "goals.js", "holidays.js", "metas.js", "stats.js", "agenda.js", "diet.js", "foods.js", "calories.js", "exercises.js", "app.js", "treino.js", "dieta.js", "boot.js",
   "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 

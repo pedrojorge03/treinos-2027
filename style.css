@@ -408,7 +408,10 @@ select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 html, body { max-width: 100%; }
 body { overflow-x: clip; }
 main, .card, .sheet .panel, .workout .wk-body { min-width: 0; }
-.week { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+/* Faixa da semana: 7 dias (dom–sáb) em rolagem horizontal com encaixe; 5 visíveis por vez */
+.week { display: grid; grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: calc((100% - 24px) / 5); gap: 6px; margin: 12px -4px 0; padding: 6px 4px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scroll-padding-inline: 4px; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; scrollbar-width: none; }
+.week::-webkit-scrollbar { display: none; }
+.week .day { scroll-snap-align: start; }
 .day { min-width: 0; align-items: center; }
 .day > span:first-child { max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
 .day .dot { width: 100%; max-width: 48px; height: auto; aspect-ratio: 1; }
