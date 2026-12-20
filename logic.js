@@ -30,7 +30,7 @@
   const DEFAULT_PLAN = { name: "Treinos 2027", start: PLAN_START, end: PLAN_END };
   const DEFAULT_SCHEDULE = SCHEDULE.map((x) => ({ type: x.type, time: x.time, desc: x.name.includes("ou futebol") ? "HYROX ou futebol" : "" }));
   const PREF_DEFAULTS = { vibrate: true, wakeLock: true, autoRest: true, showCalories: true, showHolidays: true, holidaysDF: true, backupDays: 30 };
-  const HIDE_KEYS = ["hoje.semana", "hoje.dieta", "hoje.metas", "hoje.ano", "stats.total", "stats.treinos", "stats.semanas", "stats.meses", "stats.tipos", "agenda.metas", "agenda.eventos"];
+  const HIDE_KEYS = ["hoje.semana", "hoje.dieta", "hoje.metas", "hoje.ano", "stats.total", "stats.treinos", "stats.semanas", "stats.meses", "stats.tipos", "stats.plano", "agenda.metas", "agenda.eventos"];
   const SET_TYPES = ["n", "w", "f", "d"]; // normal, aquecimento, falha, drop
   const MEAL_STATUS = ["sim", "parcial", "nao", "livre"];
   const EX_GROUPS = ["Peito", "Costas", "Ombro", "Bíceps", "Tríceps", "Perna", "Core", "Outro"];
@@ -316,6 +316,11 @@
 
   /* ---------- Metas (sequência, contagem, valor) ---------- */
   const GOAL_KINDS = ["streak", "count", "value"], PERIODS = ["day", "week", "month", "year", "total"], AUTOS = ["treinos", "cardio", "series", "dieta"], GOAL_STATUS = ["active", "done", "archived"];
+  function normalizeGoalStats(raw) {
+    const s = raw && typeof raw === "object" ? raw : {};
+    return { on: s.on !== false, gran: ["day", "week", "month"].includes(s.gran) ? s.gran : null, n: Number.isInteger(s.n) && s.n >= 0 && s.n <= 400 ? s.n : null,
+      resumo: s.resumo !== false, grafico: s.grafico !== false, meses: s.meses !== false, line: s.line !== false };
+  }
   function normalizeGoals(list) {
     const out = [], ids = new Set();
     for (const g of Array.isArray(list) ? list.slice(0, 100) : []) {
@@ -332,6 +337,7 @@
         target: target !== null && target > 0 ? target : g.kind === "value" ? target : null, unit: str(g.unit, 12).trim(),
         period: PERIODS.includes(g.period) ? g.period : "week", auto: g.kind === "count" && AUTOS.includes(g.auto) ? g.auto : null,
         direction: g.direction === "down" ? "down" : "up", startValue: g.kind === "value" ? num(g.startValue, 0, 1000000) : null,
+        stats: normalizeGoalStats(g.stats),
         agenda: g.agenda !== false, note: str(g.note, 200), status: GOAL_STATUS.includes(g.status) ? g.status : "active", createdAt: Number.isFinite(Number(g.createdAt)) ? Number(g.createdAt) : 0,
       });
     }

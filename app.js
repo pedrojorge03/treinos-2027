@@ -407,11 +407,12 @@
     return parts.length ? parts.join("") : '<section class="card"><p class="muted small">Todas as seções das estatísticas estão ocultas. Para mostrá-las de novo, vá em Ajustes › Telas.</p></section>';
   }
 
-  App.views.progresso = (S) => `<header class="top"><p class="eyebrow">Meta: ${S.goal} treinos por semana</p><h1>Progresso</h1></header>
+  App.views.progresso = (S) => `<header class="top"><p class="eyebrow">Estatísticas e metas</p><h1>Progresso</h1></header>
     <div class="seg" role="tablist" aria-label="Seção">
       <button type="button" role="tab" data-act="prog" data-prog="estatisticas" aria-selected="${App.ui.prog !== "metas"}">Estatísticas</button>
       <button type="button" role="tab" data-act="prog" data-prog="metas" aria-selected="${App.ui.prog === "metas"}">Metas</button></div>
-    ${App.ui.prog === "metas" ? (App.renderMetas ? App.renderMetas(S) : "") : viewEstatisticas(S)}`;
+    ${App.ui.prog === "metas" ? (App.renderMetas ? App.renderMetas(S) : "") : App.renderStats ? App.renderStats(S) : viewEstatisticas(S)}`;
+  App.planStats = viewEstatisticas;
 
   /* ---------- Telas: Ajustes ---------- */
   App.peekTest = () => {
@@ -481,7 +482,7 @@
         <p class="label" style="margin:14px 0 2px">Agenda do dia (Hoje e Agenda)</p>
         ${showRow("agenda.metas", "Metas do dia")}${showRow("agenda.eventos", "Compromissos")}
         <p class="label" style="margin:14px 0 2px">Estatísticas</p>
-        ${showRow("stats.total", "Resumo e projeção")}${showRow("stats.treinos", "Treinos com séries e cardio")}${showRow("stats.semanas", "Semanas e gráfico")}${showRow("stats.meses", "Por mês")}${showRow("stats.tipos", "Por tipo de treino")}</section>
+        ${showRow("stats.plano", "Treinos do plano (aba e cartão no resumo)")}${showRow("stats.total", "Resumo e projeção")}${showRow("stats.treinos", "Treinos com séries e cardio")}${showRow("stats.semanas", "Semanas e gráfico")}${showRow("stats.meses", "Por mês")}${showRow("stats.tipos", "Por tipo de treino")}</section>
       <section class="card"><p class="label">Zona de perigo</p>
         <button type="button" class="btn danger" data-act="reset" style="margin-top:0">${test ? "Apagar tudo o que está no modo teste" : "Apagar todos os dados reais"}</button>
         <p class="muted small" style="margin-top:8px">${test ? "Só afeta o espaço de teste." : "Apaga treinos, refeições, plano alimentar e metas reais. Pede confirmação digitada."}</p></section>

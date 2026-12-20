@@ -49,6 +49,7 @@
       ${s.sub ? `<p class="muted small" style="margin-top:8px">${esc(s.sub)}</p>` : ""}</button>${quick}</section>`;
   }
 
+  App.goalSummary = summary; App.goalBadge = badge; App.goalView = view; App.GOAL_KIND = KIND; App.PER_NOW = PER_NOW;
   App.renderMetas = (S) => {
     const goals = App.state.goals, active = goals.filter((g) => g.status === "active"), rest = goals.filter((g) => g.status !== "active");
     const planCard = `<section class="card goal"><button type="button" class="goal-main" data-act="plan-edit" aria-label="Editar o plano ${esc(S.plan.name)}"><div class="row"><b>Treinar ${S.goal}x por semana</b><span class="badge b-ok">${esc(S.plan.name)}</span></div>
@@ -62,7 +63,7 @@
       ${goals.length && active.length < 3 ? ideas : ""}
       ${rest.length ? `<details class="card sec"><summary><b>Concluídas e arquivadas (${rest.length})</b></summary><div style="margin-top:12px">${rest.map(card).join("")}</div></details>` : ""}`;
   };
-  A["goal-plan"] = () => { App.closeSheet(); App.ui.prog = "estatisticas"; App.render(); };
+  A["goal-plan"] = () => { App.closeSheet(); App.ui.prog = "estatisticas"; App.ui.statsSel = "plan"; App.render(); };
 
   /* ---------- resumo na aba Hoje ---------- */
   App.goalsCard = () => {
@@ -140,7 +141,7 @@
     const direction = gf.kind === "value" && sv !== null ? (target < sv ? "down" : "up") : gf.direction;
     const raw = { id: gf.id || "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name, kind: gf.kind, start: gf.start, end: gf.end || null,
       target: gf.kind === "streak" && gf.target.trim() === "" ? null : target, unit: gf.unit.trim(), period: gf.kind === "count" ? gf.period : "week", auto: gf.kind === "count" ? gf.auto || null : null,
-      direction, startValue: gf.kind === "value" ? sv : null, agenda: gf.agenda, note: gf.note, status: gf.status, createdAt: gf.createdAt || Date.now() };
+      direction, startValue: gf.kind === "value" ? sv : null, stats: (goal(gf.id) || {}).stats, agenda: gf.agenda, note: gf.note, status: gf.status, createdAt: gf.createdAt || Date.now() };
     const clean = T.normalizeState({ goals: [raw] }).goals[0];
     if (!clean) { App.toast("Confira os campos da meta"); return; }
     const list = App.state.goals, i = list.findIndex((g) => g.id === clean.id);
@@ -210,6 +211,7 @@
       <div class="tiles">${tiles}</div>
       ${g.kind === "value" && v.points.length > 1 ? `<svg class="spark" viewBox="0 0 280 56" role="img" aria-label="Evolução"><polyline points="${v.points.slice(-24).map((p, i, a) => { const vals = a.map((x) => x.value), mx = Math.max(...vals), mn = Math.min(...vals), sp = mx - mn || 1; return `${(i / (a.length - 1)) * 272 + 4},${50 - ((p.value - mn) / sp) * 42}`; }).join(" ")}"/></svg>` : ""}
       ${logBtn}
+      <button type="button" class="btn secondary" data-act="st-goto" data-id="${esc(g.id)}">Ver estatísticas e gráficos</button>
       ${rows ? `<p class="label" style="margin-top:18px">Registros recentes</p>${rows}` : ""}
       <div class="two-col" style="margin-top:14px"><button type="button" class="btn secondary" style="margin:0" data-act="goal-edit" data-id="${esc(g.id)}">Editar</button>
         ${g.status === "active" ? `<button type="button" class="btn secondary" style="margin:0" data-act="goal-status" data-id="${esc(g.id)}" data-status="done">${CHECK} Concluir</button>` : `<button type="button" class="btn secondary" style="margin:0" data-act="goal-status" data-id="${esc(g.id)}" data-status="active">Reativar</button>`}</div>
