@@ -397,3 +397,33 @@ select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .evrow.done .ev-main b { text-decoration: line-through; color: var(--muted); }
 .tabs button { font-size: .62rem; } .tabs button span { white-space: nowrap; }
 @media (max-width: 380px) { .tabs button { font-size: .58rem; } .tabs button svg { width: 22px; height: 22px; } }
+
+/* ===== Correções de layout: nada pode passar da largura do cartão ===== */
+html, body { max-width: 100%; overflow-x: hidden; }
+main, .card, .sheet .panel, .workout .wk-body { min-width: 0; }
+.week { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.day { min-width: 0; align-items: center; }
+.day > span:first-child { max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
+.day .dot { width: 100%; max-width: 48px; height: auto; aspect-ratio: 1; }
+.day.ev::after { bottom: 2px; }
+.week-head > div { min-width: 0; flex: 1; }
+.week-head b { font-size: .98rem; }
+.cal, .cal.big { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal .cell, .cal .wd, .cal .blank { min-width: 0; }
+.cal.big .cell { overflow: hidden; padding: 0; }
+.cal.big { margin-bottom: 4px; }
+.cal-head > div { min-width: 0; }
+.tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tiles.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cards--2, .cards--3 { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+.tiles > *, .two-col > *, .sched > *, .mrow > *, .set > *, .sets-head > * { min-width: 0; }
+.sched { grid-template-columns: 82px minmax(0, 1fr); }
+.sched select, .sched input { width: 100%; max-width: 100%; }
+.mrow { grid-template-columns: 38px minmax(0, 1fr) auto; }
+.legend { row-gap: 8px; }
+.cal-tools .btn-sm { flex: 1 1 auto; }
+
+/* "Março de 2027" / "Quarta, 10 de março": só a 1ª letra maiúscula (capitalize deixava "De") */
+.cal-head h2, .date-nav span { text-transform: none; }
+.cal-head h2::first-letter, .date-nav span::first-letter { text-transform: uppercase; }

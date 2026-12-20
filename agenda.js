@@ -56,7 +56,7 @@
       <button type="button" class="btn secondary" data-act="day-in-hoje" data-date="${date}">Abrir este dia em Hoje</button>
       <button type="button" class="link" data-act="close">Fechar</button>`;
   }, { tall: true });
-  A["day-in-hoje"] = (el) => { App.closeSheet(); App.ui.sel = el.dataset.date === App.today() ? null : el.dataset.date; A.tab({ dataset: { tab: "hoje" } }); };
+  A["day-in-hoje"] = (el) => { App.closeSheet(); const d = el.dataset.date; App.ui.sel = d === App.today() ? null : d; App.ui.strip = d === App.today() ? null : T.addDays(d, -2); A.tab({ dataset: { tab: "hoje" } }); };
 
   /* ---------- formulário de compromisso ---------- */
   let ef = null; // { id, title, date, time, repeat, until, note }

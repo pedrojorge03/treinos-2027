@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const T = window.Treinos;
-  const App = (window.App = { T, actions: {}, inputs: {}, changes: {}, views: {}, ui: { tab: "hoje", prog: "estatisticas", workoutOpen: false, sheet: null, sel: null } });
+  const App = (window.App = { T, actions: {}, inputs: {}, changes: {}, views: {}, ui: { tab: "hoje", prog: "estatisticas", workoutOpen: false, sheet: null, sel: null, strip: null } });
   let currentState = null;
   const A = App.actions;
   Object.defineProperty(App, "state", { enumerable: true, get: () => currentState, set: (v) => { currentState = v; T.use(v); } });
@@ -246,27 +246,32 @@
       <button type="button" class="btn-sm primary" data-act="wk-open">Continuar</button></div></section>`;
   }
 
+  // Faixa de 5 dias (cabe em qualquer celular); as setas andam de 5 em 5 dias
+  const STRIP = 5;
+  const stripStart = () => App.ui.strip || T.addDays(App.today(), -2);
   function weekCard(S, ref) {
-    const t = App.today(), st = App.state;
-    const W = T.weekFor(st, t, ref), goal = S.goal;
-    const hit = W.count >= goal, thisWeek = W.days.some((d) => d.today);
-    const label = thisWeek ? "Esta semana" : `${shortDate(W.days[0].date)} a ${shortDate(W.days[6].date)}`;
-    const msg = !thisWeek && W.days[6].date < t ? `${W.count} de ${goal} treinos nessa semana` : hit ? "Meta da semana batida" : `Faltam ${goal - W.count} para a meta da semana`;
-    const sel = ref;
+    const t = App.today(), st = App.state, goal = S.goal;
+    const start = stripStart(), last = T.addDays(start, STRIP - 1);
+    const W = T.weekFor(st, t, ref), hit = W.count >= goal;
+    const weekThis = W.days.some((d) => d.today);
+    const weekLabel = weekThis ? "esta semana" : `semana de ${shortDate(W.days[0].date)} a ${shortDate(W.days[6].date)}`;
+    const msg = !weekThis && W.days[6].date < t ? `${W.count} de ${goal} treinos nessa semana` : hit ? "Meta da semana batida" : `Faltam ${goal - W.count} para a meta da semana`;
+    const atHome = !App.ui.strip && !App.ui.sel;
     return `<section class="card"><div class="week-head">
-        <button type="button" class="icon-btn sm" data-act="week-nav" data-dir="-1" aria-label="Semana anterior"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
-        <div><b>${label}</b><span class="muted small">${W.count}/${goal} treinos</span></div>
-        <button type="button" class="icon-btn sm" data-act="week-nav" data-dir="1" aria-label="Próxima semana"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
-      <div class="week">${W.days.map((d) => {
-        const dt = T.parse(d.date), p = T.planned(d.date), ev = T.eventsOn(st, d.date).length;
-        const cls = ["day", d.done ? "done" : "", d.today ? "today" : "", d.date === sel ? "sel" : "", !d.done && d.date >= t && !p.rest ? "plan" : "", ev ? "ev" : ""].filter(Boolean).join(" ");
-        return `<button type="button" class="${cls}" data-act="sel-day" data-date="${d.date}" aria-pressed="${d.date === sel}"
-          aria-label="${esc(longDate(d.date))}${d.done ? ", treino feito" : ""}${ev ? ", com compromissos" : ""}">
-          <span>${WD_LETTER[dt.getDay()]}</span><span class="dot">${d.done ? CHECK : dt.getDate()}</span></button>`;
+        <button type="button" class="icon-btn sm" data-act="week-nav" data-dir="-1" aria-label="5 dias antes"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <div><b>${shortDate(start)} a ${shortDate(last)}</b><span class="muted small">${weekLabel}: ${W.count}/${goal} treinos</span></div>
+        <button type="button" class="icon-btn sm" data-act="week-nav" data-dir="1" aria-label="5 dias depois"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+      <div class="week">${Array.from({ length: STRIP }, (_, i) => {
+        const date = T.addDays(start, i), dt = T.parse(date), p = T.planned(date), ev = T.eventsOn(st, date).length;
+        const done = !!st.days[date] && date <= t;
+        const cls = ["day", done ? "done" : "", date === t ? "today" : "", date === ref ? "sel" : "", !done && date >= t && !p.rest ? "plan" : "", ev ? "ev" : ""].filter(Boolean).join(" ");
+        return `<button type="button" class="${cls}" data-act="sel-day" data-date="${date}" aria-pressed="${date === ref}"
+          aria-label="${esc(longDate(date))}${done ? ", treino feito" : ""}${ev ? ", com compromissos" : ""}">
+          <span>${esc(WEEKDAYS[dt.getDay()].slice(0, 3))}</span><span class="dot">${done ? CHECK : dt.getDate()}</span></button>`;
       }).join("")}</div>
       <div class="bar${hit ? " good" : ""}"><i style="width:${Math.min(100, (W.count / goal) * 100)}%"></i></div>
       <p class="muted small" style="margin-top:10px">${msg}</p>
-      <div class="link-row" style="margin-top:6px"><button type="button" class="link" data-act="week-plan" data-date="${W.days[0].date}">Programar a semana</button>${thisWeek && !App.ui.sel ? "" : '<button type="button" class="link" data-act="week-today">Voltar para hoje</button>'}</div></section>`;
+      <div class="link-row" style="margin-top:6px"><button type="button" class="link" data-act="week-plan" data-date="${W.days[0].date}">Programar a semana</button>${atHome ? "" : '<button type="button" class="link" data-act="week-today">Voltar para hoje</button>'}</div></section>`;
   }
 
   function yearCard(S) {
@@ -301,8 +306,12 @@
     return `<header class="top"><p class="eyebrow">${esc(longDate(d))}${isToday ? " · hoje" : ""}</p><h1>${isToday ? "Hoje" : d < t ? "Dia passado" : "Dia programado"}</h1></header>${activeCard()}${App.backupCard ? App.backupCard() : ""}${App.shown("hoje.semana") ? weekCard(S, d) : ""}${App.dayAgenda ? App.dayAgenda(S, d) : trainCard(S, d)}${isToday && App.shown("hoje.dieta") ? dietCard(t) : ""}${App.shown("hoje.metas") && App.goalsCard ? App.goalsCard() : ""}${App.shown("hoje.ano") ? yearCard(S) : ""}`;
   };
   A["sel-day"] = (el) => { App.ui.sel = el.dataset.date === App.today() ? null : el.dataset.date; App.render(); };
-  A["week-nav"] = (el) => { const base = App.ui.sel || App.today(); const n = T.addDays(base, 7 * Number(el.dataset.dir)); App.ui.sel = n === App.today() ? null : n; App.render(); };
-  A["week-today"] = () => { App.ui.sel = null; App.render(); };
+  A["week-nav"] = (el) => {
+    const start = T.addDays(stripStart(), STRIP * Number(el.dataset.dir)), mid = T.addDays(start, 2);
+    App.ui.strip = start; App.ui.sel = mid === App.today() ? null : mid; // o dia do meio fica selecionado
+    App.render();
+  };
+  A["week-today"] = () => { App.ui.sel = null; App.ui.strip = null; App.render(); };
 
   /* ---------- Telas: Progresso (calendário + estatísticas) ---------- */
   const calMin = { y: 2026, m: 0 }, calMax = { y: 2030, m: 11 };
