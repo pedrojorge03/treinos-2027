@@ -9,16 +9,18 @@
   const PLAN_END = "2027-12-20"; // segunda-feira
   const DEFAULT_GOAL = 5; // treinos por semana
 
-  const TYPES = ["Superiores A", "Superiores B", "Superiores C", "Perna completo", "HYROX", "Futebol", "Outro"];
+  const TYPES = ["Peito, tríceps e ombro", "Costas e bíceps", "Perna completo", "Peito, ombro e bíceps", "HYROX", "Futebol", "Outro"];
+  // Nomes antigos (versão anterior) que continuam sendo aceitos em backups e dados salvos
+  const LEGACY_TYPES = { "Superiores A": "Peito, tríceps e ombro", "Superiores B": "Costas e bíceps", "Superiores C": "Peito, ombro e bíceps" };
 
   // Semana fixa do plano (0 = domingo ... 6 = sábado)
   const SCHEDULE = [
-    { name: "Academia · Superiores A", type: "Superiores A", time: "11h às 12h" },
+    { name: "Academia · Peito, tríceps e ombro", type: "Peito, tríceps e ombro", time: "11h às 12h" },
     { name: "Cardio · HYROX", type: "HYROX", time: "7h30 às 8h30 · Riven Fitness" },
-    { name: "Academia · Superiores B", type: "Superiores B", time: "20h às 21h" },
+    { name: "Academia · Costas e bíceps", type: "Costas e bíceps", time: "20h às 21h" },
     { name: "Cardio · HYROX ou futebol", type: "HYROX", time: "HYROX 7h30 às 8h30 ou futebol à noite" },
     { name: "Academia · Perna completo", type: "Perna completo", time: "12h às 13h" },
-    { name: "Academia · Superiores C", type: "Superiores C", time: "12h às 13h" },
+    { name: "Academia · Peito, ombro e bíceps", type: "Peito, ombro e bíceps", time: "12h às 13h" },
     { name: "Cardio · HYROX", type: "HYROX", time: "10h · Riven Fitness ou Bodytech" },
   ];
 
@@ -64,7 +66,7 @@
       const v = days[k];
       if (!v || typeof v !== "object") continue;
       out.days[k] = {
-        type: TYPES.includes(v.type) ? v.type : "Outro",
+        type: TYPES.includes(LEGACY_TYPES[v.type] || v.type) ? (LEGACY_TYPES[v.type] || v.type) : "Outro",
         note: typeof v.note === "string" ? v.note.slice(0, 500) : "",
       };
     }
