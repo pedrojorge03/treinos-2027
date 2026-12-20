@@ -30,6 +30,7 @@
   const MEAL_STATUS = ["sim", "parcial", "nao", "livre"];
   const EX_GROUPS = ["Peito", "Costas", "Ombro", "Bíceps", "Tríceps", "Perna", "Core", "Outro"];
 
+  const MIN_DATE = "2020-01-01", MAX_DATE = "2100-12-31";
   const pad = (n) => String(n).padStart(2, "0");
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -190,14 +191,53 @@
     return out;
   }
 
+  /* ---------- Metas (sequência, contagem, valor) ---------- */
+  const GOAL_KINDS = ["streak", "count", "value"], PERIODS = ["day", "week", "month", "year", "total"], AUTOS = ["treinos", "cardio", "series", "dieta"], GOAL_STATUS = ["active", "done", "archived"];
+  function normalizeGoals(list) {
+    const out = [], ids = new Set();
+    for (const g of Array.isArray(list) ? list.slice(0, 100) : []) {
+      if (!g || typeof g !== "object") continue;
+      const name = str(g.name, 60).replace(/\s+/g, " ").trim();
+      if (!name || !GOAL_KINDS.includes(g.kind) || !isValidDate(g.start)) continue;
+      const target = num(g.target, 0, 10000000);
+      if (g.kind !== "streak" && (target === null || (g.kind === "count" && target <= 0))) continue;
+      let id = str(g.id, 40) || "g" + out.length;
+      while (ids.has(id)) id += "x";
+      ids.add(id);
+      out.push({
+        id, name, kind: g.kind, start: g.start, end: isValidDate(g.end) && g.end >= g.start ? g.end : null,
+        target: target !== null && target > 0 ? target : g.kind === "value" ? target : null, unit: str(g.unit, 12).trim(),
+        period: PERIODS.includes(g.period) ? g.period : "week", auto: g.kind === "count" && AUTOS.includes(g.auto) ? g.auto : null,
+        direction: g.direction === "down" ? "down" : "up", startValue: g.kind === "value" ? num(g.startValue, 0, 1000000) : null,
+        note: str(g.note, 200), status: GOAL_STATUS.includes(g.status) ? g.status : "active", createdAt: Number.isFinite(Number(g.createdAt)) ? Number(g.createdAt) : 0,
+      });
+    }
+    return out;
+  }
+  function normalizeGoalLogs(raw, goals) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const g of goals) {
+      const src = raw[g.id];
+      if (!src || typeof src !== "object") continue;
+      const dates = {};
+      for (const d of Object.keys(src).slice(0, 4000)) {
+        const v = num(src[d], 0, 1000000);
+        if (isValidDate(d) && d >= MIN_DATE && d <= MAX_DATE && v !== null) dates[d] = v;
+      }
+      if (Object.keys(dates).length) out[g.id] = dates;
+    }
+    return out;
+  }
+
   // Aceita dados de fora (backup importado, localStorage) e devolve algo seguro.
   function normalizeState(raw) {
-    const out = { goal: DEFAULT_GOAL, days: {}, workouts: [], active: null, customExercises: [], restSec: 90, meals: {}, diet: null, routineNames: {}, cardio: [], kcalGoal: null, customFoods: [] };
+    const out = { goal: DEFAULT_GOAL, days: {}, workouts: [], active: null, customExercises: [], restSec: 90, meals: {}, diet: null, routineNames: {}, cardio: [], kcalGoal: null, customFoods: [], goals: [], goalLogs: {} };
     if (!raw || typeof raw !== "object") return out;
     out.goal = raw.goal === undefined ? DEFAULT_GOAL : clampGoal(raw.goal);
     const days = raw.days && typeof raw.days === "object" ? raw.days : {};
     for (const k of Object.keys(days)) {
-      if (!isValidDate(k) || !inPlan(k)) continue;
+      if (!isValidDate(k) || k < MIN_DATE || k > MAX_DATE) continue;
       const v = days[k];
       if (!v || typeof v !== "object") continue;
       const type = LEGACY_TYPES[v.type] || v.type;
@@ -227,6 +267,8 @@
     out.cardio = normalizeCardio(raw.cardio);
     out.customFoods = normalizeFoods(raw.customFoods);
     out.kcalGoal = num(raw.kcalGoal, 500, 8000);
+    out.goals = normalizeGoals(raw.goals);
+    out.goalLogs = normalizeGoalLogs(raw.goalLogs, out.goals);
     return out;
   }
 
@@ -302,16 +344,14 @@
 
   // A semana (dom–sáb) mostrada na tela "Hoje". Fora do plano, mostra a primeira/última semana.
   function weekFor(state, today) {
-    const anchor = today < PLAN_START ? PLAN_START : today > PLAN_END ? PLAN_END : today;
-    const start = addDays(anchor, -dow(anchor));
+    const start = addDays(today, -dow(today));
     const days = [];
     let count = 0;
     for (let i = 0; i < 7; i++) {
       const date = addDays(start, i);
-      const ok = inPlan(date);
-      const done = ok && !!state.days[date] && date <= today;
+      const done = !!state.days[date] && date <= today;
       if (done) count++;
-      days.push({ date, inPlan: ok, future: date > today, done, today: date === today });
+      days.push({ date, inPlan: inPlan(date), future: date > today, done, today: date === today });
     }
     return { start, days, count };
   }
@@ -460,7 +500,7 @@
     return addDays(diet.prescribedAt, diet.validDays);
   }
 
-  return { PLAN_START, PLAN_END, DEFAULT_GOAL, TYPES, CARDIO_KINDS, GYM_TYPES, NAME_MAX, SCHEDULE, SET_TYPES, MEAL_STATUS, EX_GROUPS, DEFAULT_MEALS,
+  return { MIN_DATE, GOAL_KINDS, PERIODS, AUTOS, PLAN_START, PLAN_END, DEFAULT_GOAL, TYPES, CARDIO_KINDS, GYM_TYPES, NAME_MAX, SCHEDULE, SET_TYPES, MEAL_STATUS, EX_GROUPS, DEFAULT_MEALS,
     parse, fmt, isValidDate, diffDays, addDays, dow, planned, inPlan, clampGoal, slug,
     normalizeState, normalizeDiet, normalizeWorkout, stats, weekFor,
     setVolume, workoutStats, previousSets, exerciseHistory, lastWorkoutNamed, lastWorkoutFor, label, renameRoutine, cardioTotals, activityName, finishWorkout, workoutTotals,

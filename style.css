@@ -328,3 +328,27 @@ h2 { font-size: 1.3rem; font-weight: 700; letter-spacing: -.01em; line-height: 1
 .hx button.btn-sm { flex-shrink: 0; }
 .sheet .panel .btn:disabled { opacity: .5; }
 .stepper { display: flex; align-items: center; gap: 10px; }
+
+/* ===== Metas, modo teste e fora do plano ===== */
+.card.note { background: var(--accent-soft); font-size: .92rem; }
+.card.note b { color: var(--text); }
+.card.mode-real { box-shadow: inset 3px 0 0 var(--good); }
+.card.mode-test { box-shadow: inset 3px 0 0 var(--warn); background: linear-gradient(135deg, rgba(255, 159, 10, .12), var(--card) 70%); }
+.banner.test { background: #4a3205; color: #ffd890; position: sticky; }
+.banner .link-inline { color: inherit; text-decoration: underline; }
+.cal .cell.outplan { background: transparent; border: 1px dashed var(--line); color: var(--muted); }
+.cal .cell.outplan.future { border-color: transparent; color: #4a505c; }
+.cal .cell.outplan.done { background: transparent; border: 2px solid var(--accent); color: #7fb0ff; }
+.cal .cell.outplan.today { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+select { width: 100%; min-height: 46px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card-2); color: var(--text); font-size: 16px; }
+select:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.goal { padding: 0; overflow: hidden; }
+.goal-main { display: block; width: 100%; text-align: left; padding: 18px; }
+.goal-big { font-size: 1.7rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; margin: 8px 0 2px; font-variant-numeric: tabular-nums; }
+.goal-main .bar { margin-top: 10px; }
+.goal-actions { display: flex; gap: 8px; padding: 0 18px 16px; }
+.goal-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 52px; padding: 8px 0; border-bottom: 1px solid var(--line); text-align: left; }
+.goal-row:last-child { border-bottom: 0; }
+.goal-row b { display: block; font-weight: 700; } .goal-row i { display: block; font-style: normal; color: var(--muted); font-size: .82rem; }
+.mini { flex: 0 0 64px; height: 6px; border-radius: 9px; background: var(--card-2); overflow: hidden; }
+.mini i { display: block; height: 100%; background: var(--accent); }
