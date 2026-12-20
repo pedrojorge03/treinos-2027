@@ -131,6 +131,7 @@
 
   /* ---------- Preferências ---------- */
   App.vibrate = (p) => { try { if (App.state.prefs.vibrate && navigator.vibrate) navigator.vibrate(p); } catch (e) {} };
+  App.holiday = (date) => (App.state.prefs.showHolidays && window.Holidays ? window.Holidays.on(date, { df: App.state.prefs.holidaysDF }) : null);
   App.shown = (key) => !App.state.prefs.hide[key];
   App.kcalOn = () => App.state.prefs.showCalories;
 
@@ -264,9 +265,9 @@
       <div class="week">${Array.from({ length: STRIP }, (_, i) => {
         const date = T.addDays(start, i), dt = T.parse(date), p = T.planned(date), ev = T.eventsOn(st, date).length;
         const done = !!st.days[date] && date <= t;
-        const cls = ["day", done ? "done" : "", date === t ? "today" : "", date === ref ? "sel" : "", !done && date >= t && !p.rest ? "plan" : "", ev ? "ev" : ""].filter(Boolean).join(" ");
+        const cls = ["day", done ? "done" : "", date === t ? "today" : "", date === ref ? "sel" : "", !done && date >= t && !p.rest ? "plan" : "", ev ? "ev" : "", App.holiday(date) ? "hol" : ""].filter(Boolean).join(" ");
         return `<button type="button" class="${cls}" data-act="sel-day" data-date="${date}" aria-pressed="${date === ref}"
-          aria-label="${esc(longDate(date))}${done ? ", treino feito" : ""}${ev ? ", com compromissos" : ""}">
+          aria-label="${esc(longDate(date))}${done ? ", treino feito" : ""}${ev ? ", com compromissos" : ""}${App.holiday(date) ? ", " + esc(App.holiday(date).name) : ""}">
           <span>${esc(WEEKDAYS[dt.getDay()].slice(0, 3))}</span><span class="dot">${done ? CHECK : dt.getDate()}</span></button>`;
       }).join("")}</div>
       <div class="bar${hit ? " good" : ""}"><i style="width:${Math.min(100, (W.count / goal) * 100)}%"></i></div>
@@ -314,7 +315,7 @@
   A["week-today"] = () => { App.ui.sel = null; App.ui.strip = null; App.render(); };
 
   /* ---------- Telas: Progresso (calendário + estatísticas) ---------- */
-  const calMin = { y: 2026, m: 0 }, calMax = { y: 2030, m: 11 };
+  const calMin = { y: 2020, m: 0 }, calMax = { y: 2100, m: 11 };
   const ymOf = (date) => { const d = T.parse(date); return { y: d.getFullYear(), m: d.getMonth() }; };
   let cal = ymOf(App.today());
   const calIdx = (c) => c.y * 12 + c.m;
@@ -326,33 +327,47 @@
     const mm = String(cal.m + 1).padStart(2, "0");
     const lead = T.dow(`${cal.y}-${mm}-01`);
     const days = new Date(cal.y, cal.m + 1, 0).getDate();
-    let count = 0, evCount = 0, cells = "";
+    let count = 0, evCount = 0, holCount = 0, cells = "";
     for (let i = 0; i < lead; i++) cells += '<span class="blank"></span>';
     for (let d = 1; d <= days; d++) {
       const date = `${cal.y}-${mm}-${String(d).padStart(2, "0")}`;
       const done = !!st.days[date] && date <= t;
-      const evs = T.eventsOn(st, date), p = T.planned(date);
+      const evs = T.eventsOn(st, date), hol = App.holiday(date), pl = st.plans[date];
       if (done) count++;
+      if (hol && hol.kind === "feriado") holCount++;
       evCount += evs.length;
-      const planned = !done && !p.rest && (date >= t || p.custom);
-      const dots = (planned ? '<i class="d-plan"></i>' : "") + (evs.length ? '<i class="d-ev"></i>' : "");
-      const cls = ["cell", !T.inPlan(date) ? "outplan" : "", date > t ? "future" : "", done ? "done" : "", date === t ? "today" : ""].join(" ").replace(/\s+/g, " ").trim();
+      const planned = !done && !!pl && pl.type !== T.REST; // só o que você programou de propósito
+      const dots = (planned ? '<i class="d-plan"></i>' : "") + (evs.length ? '<i class="d-ev"></i>' : "") + (hol ? '<i class="d-hol"></i>' : "");
+      const cls = ["cell", date < t ? "past" : "future", done ? "done" : "", date === t ? "today" : "", hol ? (hol.kind === "feriado" ? "hol" : "hol hol-soft") : ""].filter(Boolean).join(" ");
       cells += `<button type="button" class="${cls}" data-act="open" data-date="${date}"
-        aria-label="${esc(longDate(date))}${done ? ", treino feito" : ""}${planned ? ", treino programado" : ""}${evs.length ? ", " + evs.length + " compromissos" : ""}"><span class="n">${d}</span><span class="dots">${dots}</span></button>`;
+        aria-label="${esc(longDate(date))}${hol ? ", " + esc(hol.name) : ""}${done ? ", treino feito" : ""}${planned ? ", treino programado" : ""}${evs.length ? ", " + evs.length + " compromissos" : ""}"><span class="n">${d}</span><span class="dots">${dots}</span></button>`;
     }
+    const holList = [];
+    for (let d = 1; d <= days; d++) { const date = `${cal.y}-${mm}-${String(d).padStart(2, "0")}`, h = App.holiday(date); if (h) holList.push(`${String(d).padStart(2, "0")} · ${esc(h.name)}`); }
     return `<div class="cal-tools"><button type="button" class="btn-sm primary" data-act="ev-new" data-date="${t}">+ Compromisso</button>
         <button type="button" class="btn-sm" data-act="week-plan" data-date="${T.addDays(t, -T.dow(t))}">Programar a semana</button>
         <button type="button" class="btn-sm" data-act="cal-today">Hoje</button></div>
       <section class="card"><div class="cal-head">
         <button type="button" class="icon-btn" data-act="cal" data-dir="-1" aria-label="Mês anterior" ${calIdx(cal) <= calIdx(calMin) ? "disabled" : ""}><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
-        <div style="text-align:center"><h2>${MONTHS[cal.m]} de ${cal.y}</h2><p class="muted small">${count} ${count === 1 ? "treino" : "treinos"} · ${evCount} ${evCount === 1 ? "compromisso" : "compromissos"}</p></div>
+        <button type="button" class="cal-title" data-act="cal-jump" aria-label="Ir para outro mês ou ano"><h2>${MONTHS[cal.m]} de ${cal.y}</h2><p class="muted small">${count} ${count === 1 ? "treino" : "treinos"} · ${evCount} ${evCount === 1 ? "compromisso" : "compromissos"}</p></button>
         <button type="button" class="icon-btn" data-act="cal" data-dir="1" aria-label="Próximo mês" ${calIdx(cal) >= calIdx(calMax) ? "disabled" : ""}><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
       </div>
       <div class="cal big">${WD_LETTER.map((l) => `<span class="wd">${l}</span>`).join("")}${cells}</div>
-      <div class="legend" style="margin-top:12px"><span><i style="background:var(--accent)"></i>treino feito</span><span><i class="d-plan lg"></i>treino programado</span><span><i class="d-ev lg"></i>compromisso</span><span><i style="border:2px solid var(--accent);background:transparent"></i>fora do plano</span></div></section>
-      <p class="muted small" style="padding:0 4px">Toque em um dia para ver tudo dele: treino (feito ou programado), metas e compromissos. Você pode registrar dias passados e programar dias futuros. O plano “${planName()}” vai de ${brDate(T.plan().start)} a ${brDate(T.plan().end)}; só os dias dentro dele contam na meta.</p>`;
+      <div class="legend" style="margin-top:12px"><span><i style="background:var(--accent)"></i>treino feito</span><span><i class="d-plan lg"></i>treino programado</span><span><i class="d-ev lg"></i>compromisso</span>${App.state.prefs.showHolidays ? '<span><i class="d-hol lg"></i>feriado</span>' : ""}</div>
+      ${holList.length ? `<div class="hol-list">${holList.map((h) => `<span>${h}</span>`).join("")}</div>` : ""}</section>
+      <p class="muted small" style="padding:0 4px">Toque em um dia para ver tudo dele: treino (feito ou programado), metas e compromissos. Você pode registrar dias passados e programar dias futuros. Toque no nome do mês para pular para outro mês ou ano.</p>`;
   }
   App.views.agenda = (S) => `<header class="top"><p class="eyebrow">Treinos, metas e compromissos</p><h1>Agenda</h1></header>${viewCalendario(S)}`;
+  A["cal-jump"] = () => App.openSheet(() => `<p class="eyebrow">Agenda</p><h2>Ir para…</h2>
+      <label class="field"><span>Mês e ano</span><input type="month" data-change="cal-jump-val" value="${cal.y}-${String(cal.m + 1).padStart(2, "0")}" min="2020-01" max="2100-12"></label>
+      <div class="two-col" style="margin-top:12px"><button type="button" class="btn secondary" style="margin:0" data-act="cal-year" data-dir="-1">‹ Ano anterior</button><button type="button" class="btn secondary" style="margin:0" data-act="cal-year" data-dir="1">Próximo ano ›</button></div>
+      <button type="button" class="btn primary" data-act="cal-today-close">Voltar para hoje</button><button type="button" class="link" data-act="close">Fechar</button>`);
+  App.changes["cal-jump-val"] = (el) => {
+    const m = /^(\d{4})-(\d{2})$/.exec(el.value);
+    if (m) { cal = calClamp({ y: Number(m[1]), m: Number(m[2]) - 1 }); App.closeSheet(); App.render(); }
+  };
+  A["cal-year"] = (el) => { cal = calClamp({ y: cal.y + Number(el.dataset.dir), m: cal.m }); App.closeSheet(); App.render(); };
+  A["cal-today-close"] = () => { cal = calClamp(ymOf(App.today())); App.closeSheet(); App.render(); };
   A["cal-today"] = () => { cal = calClamp(ymOf(App.today())); App.render(); };
 
   function chartSvg(S) {
@@ -479,6 +494,8 @@
         ${prefRow("wakeLock", "Manter a tela ligada no treino", "Evita que o celular apague durante o treino")}
         ${prefRow("autoRest", "Descanso automático", "Inicia o cronômetro ao concluir uma série")}
         ${prefRow("showCalories", "Mostrar calorias", "Estimativas por refeição e no dia")}
+        ${prefRow("showHolidays", "Mostrar feriados", "Nacionais e móveis (Carnaval, Páscoa…) na Agenda e em Hoje")}
+        ${prefRow("holidaysDF", "Incluir feriados do Distrito Federal", "Aniversário de Brasília (21/04) e Dia do Evangélico (30/11)")}
         <div class="row" style="margin-top:16px"><div><b>Meta semanal de treinos</b><p class="muted small">${S.goal} por semana · ${esc(S.plan.name)}: ${S.targetTotal} treinos</p></div>
         <div class="stepper"><button type="button" class="icon-btn" data-act="goal" data-dir="-1" aria-label="Diminuir meta" ${S.goal <= 1 ? "disabled" : ""}>−</button>
         <button type="button" class="icon-btn" data-act="goal" data-dir="1" aria-label="Aumentar meta" ${S.goal >= 7 ? "disabled" : ""}>+</button></div></div>

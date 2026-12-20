@@ -1,6 +1,6 @@
 /* Service worker: deixa o app abrir mesmo com sinal ruim (academia). Rede primeiro, com cache de reserva. */
-const CACHE = "treinos-v10";
-const CORE = ["./", "index.html", "style.css", "logic.js", "goals.js", "metas.js", "agenda.js", "diet.js", "foods.js", "calories.js", "exercises.js", "app.js", "treino.js", "dieta.js", "boot.js",
+const CACHE = "treinos-v11";
+const CORE = ["./", "index.html", "style.css", "logic.js", "goals.js", "holidays.js", "metas.js", "agenda.js", "diet.js", "foods.js", "calories.js", "exercises.js", "app.js", "treino.js", "dieta.js", "boot.js",
   "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {

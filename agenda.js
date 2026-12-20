@@ -46,7 +46,11 @@
   }
 
   /* ---------- o dia inteiro ---------- */
-  App.dayAgenda = (S, date) => App.trainCard(S, date) + goalsSection(date) + eventsSection(date);
+  function holidayBanner(date) {
+    const h = App.holiday(date);
+    return h ? `<section class="card holiday"><p class="label" style="margin:0">${esc(window.Holidays.KIND_NAME[h.kind])}</p><h2 style="margin-top:2px">${esc(h.name)}</h2></section>` : "";
+  }
+  App.dayAgenda = (S, date) => holidayBanner(date) + App.trainCard(S, date) + goalsSection(date) + eventsSection(date);
 
   App.openDay = (date) => App.openSheet(() => {
     const S = T.stats(App.state, App.today());

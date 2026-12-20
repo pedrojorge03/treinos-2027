@@ -29,7 +29,7 @@
   const REST = "Descanso";
   const DEFAULT_PLAN = { name: "Treinos 2027", start: PLAN_START, end: PLAN_END };
   const DEFAULT_SCHEDULE = SCHEDULE.map((x) => ({ type: x.type, time: x.time, desc: x.name.includes("ou futebol") ? "HYROX ou futebol" : "" }));
-  const PREF_DEFAULTS = { vibrate: true, wakeLock: true, autoRest: true, showCalories: true, backupDays: 30 };
+  const PREF_DEFAULTS = { vibrate: true, wakeLock: true, autoRest: true, showCalories: true, showHolidays: true, holidaysDF: true, backupDays: 30 };
   const HIDE_KEYS = ["hoje.semana", "hoje.dieta", "hoje.metas", "hoje.ano", "stats.total", "stats.treinos", "stats.semanas", "stats.meses", "stats.tipos", "agenda.metas", "agenda.eventos"];
   const SET_TYPES = ["n", "w", "f", "d"]; // normal, aquecimento, falha, drop
   const MEAL_STATUS = ["sim", "parcial", "nao", "livre"];
@@ -258,7 +258,7 @@
   function normalizePrefs(raw) {
     const r = raw && typeof raw === "object" ? raw : {};
     const out = { ...PREF_DEFAULTS, hide: {} };
-    for (const k of ["vibrate", "wakeLock", "autoRest", "showCalories"]) if (typeof r[k] === "boolean") out[k] = r[k];
+    for (const k of ["vibrate", "wakeLock", "autoRest", "showCalories", "showHolidays", "holidaysDF"]) if (typeof r[k] === "boolean") out[k] = r[k];
     const b = num(r.backupDays, 0, 365);
     if (b !== null) out.backupDays = Math.round(b);
     for (const k of HIDE_KEYS) if (r.hide && r.hide[k] === true) out.hide[k] = true;

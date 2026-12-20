@@ -427,3 +427,23 @@ main, .card, .sheet .panel, .workout .wk-body { min-width: 0; }
 /* "Março de 2027" / "Quarta, 10 de março": só a 1ª letra maiúscula (capitalize deixava "De") */
 .cal-head h2, .date-nav span { text-transform: none; }
 .cal-head h2::first-letter, .date-nav span::first-letter { text-transform: uppercase; }
+
+/* ===== Calendário normal: dias passados tracejados, próximos em cinza, feriados em âmbar ===== */
+.cal .cell { border: 1px solid transparent; }
+.cal .cell.past { background: transparent; border: 1px dashed var(--line); color: var(--muted); }
+.cal .cell.future { background: var(--card-2); border-color: transparent; color: #d5d9e2; }
+.cal .cell.past.done, .cal .cell.future.done { background: var(--accent); border-color: transparent; color: #fff; }
+.cal .cell.outplan, .cal .cell.outplan.future, .cal .cell.outplan.done { background: inherit; }
+.cal .cell.hol .n { color: #ffb84d; font-weight: 800; } .cal .cell.done.hol .n { color: #fff; }
+.cal .cell.hol.past { border-color: rgba(255, 184, 77, .45); }
+.cal .cell.hol.future:not(.done) { box-shadow: inset 0 0 0 1px rgba(255, 184, 77, .55); }
+.d-hol { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #ffb84d; }
+.cal .cell.hol-soft .d-hol { background: transparent; box-shadow: inset 0 0 0 1.5px #ffb84d; }
+.cal .cell.done .d-hol { background: #fff; } .cal .cell.done.hol-soft .d-hol { background: transparent; box-shadow: inset 0 0 0 1.5px #fff; }
+.legend .d-hol.lg { width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
+.cal-title { flex: 1; min-width: 0; text-align: center; padding: 4px 6px; border-radius: 12px; }
+.cal-title:active { background: var(--card-2); }
+.cal-title h2 { text-transform: none; }
+.hol-list { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; font-size: .82rem; color: #ffcf85; }
+.card.holiday { background: rgba(255, 184, 77, .12); box-shadow: inset 3px 0 0 #ffb84d; }
+.day.hol > span:first-child { color: #ffb84d; }
