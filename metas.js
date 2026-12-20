@@ -76,7 +76,7 @@
 
   /* ---------- criar / editar ---------- */
   let gf = null;
-  const blankForm = () => ({ id: null, name: "", kind: "streak", start: App.today(), end: "", target: "", unit: "", period: "week", auto: "", direction: "down", startValue: "", note: "", status: "active", createdAt: 0 });
+  const blankForm = () => ({ id: null, agenda: true, name: "", kind: "streak", start: App.today(), end: "", target: "", unit: "", period: "week", auto: "", direction: "down", startValue: "", note: "", status: "active", createdAt: 0 });
   function openForm(init) { gf = { ...blankForm(), ...init }; App.openSheet(formSheet, { tall: true }); }
   A["goal-new"] = () => openForm({});
   A["goal-tpl"] = (el) => {
@@ -85,7 +85,7 @@
   };
   A["goal-edit"] = (el) => {
     const g = goal(el.dataset.id); if (!g) return;
-    openForm({ id: g.id, name: g.name, kind: g.kind, start: g.start, end: g.end || "", target: g.target === null ? "" : String(g.target), unit: g.unit, period: g.period, auto: g.auto || "",
+    openForm({ id: g.id, agenda: g.agenda !== false, name: g.name, kind: g.kind, start: g.start, end: g.end || "", target: g.target === null ? "" : String(g.target), unit: g.unit, period: g.period, auto: g.auto || "",
       direction: g.direction, startValue: g.startValue === null ? "" : String(g.startValue), note: g.note, status: g.status, createdAt: g.createdAt });
   };
   const KIND_HELP = {
@@ -113,6 +113,7 @@
         <p class="label" style="margin:16px 0 6px">Quero…</p>${chips([["down", "Diminuir"], ["up", "Aumentar"]], gf.direction, "gf-dir", "dir")}` : ""}
       <div class="two-col"><label class="field"><span>Início</span><input type="date" data-change="gf-start" value="${gf.start}" min="${T.MIN_DATE}"></label>
         <label class="field"><span>Prazo (opcional)</span><input type="date" data-change="gf-end" value="${gf.end}" min="${gf.start}"></label></div>
+      <button type="button" class="switch-row" role="switch" aria-checked="${gf.agenda}" data-act="gf-agenda" style="margin-top:10px"><span><b>Mostrar na agenda do dia</b><i>Aparece em Hoje e na Agenda para registrar e confirmar</i></span><span class="sw" aria-hidden="true"></span></button>
       <label class="field"><span>Anotação (opcional)</span><input type="text" data-input="gf-note" value="${esc(gf.note)}" maxlength="200" placeholder="Por que essa meta importa?" autocomplete="off"></label>
       <button type="button" class="btn primary" data-act="gf-save">${gf.id ? "Salvar alterações" : "Criar meta"}</button>
       <button type="button" class="link" data-act="close">Cancelar</button>`;
@@ -122,6 +123,7 @@
   App.changes["gf-start"] = (el) => { gf.start = el.value; };
   App.changes["gf-end"] = (el) => { gf.end = el.value; };
   App.changes["gf-auto"] = (el) => { gf.auto = el.value; if (gf.auto && gf.period === "total") gf.period = "week"; };
+  A["gf-agenda"] = () => { gf.agenda = !gf.agenda; App.refreshSheet(); };
   A["gf-kind"] = (el) => { gf.kind = el.dataset.kind; App.refreshSheet(); };
   A["gf-period"] = (el) => { gf.period = el.dataset.period; App.refreshSheet(); };
   A["gf-dir"] = (el) => { gf.direction = el.dataset.dir; App.refreshSheet(); };
@@ -138,7 +140,7 @@
     const direction = gf.kind === "value" && sv !== null ? (target < sv ? "down" : "up") : gf.direction;
     const raw = { id: gf.id || "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name, kind: gf.kind, start: gf.start, end: gf.end || null,
       target: gf.kind === "streak" && gf.target.trim() === "" ? null : target, unit: gf.unit.trim(), period: gf.kind === "count" ? gf.period : "week", auto: gf.kind === "count" ? gf.auto || null : null,
-      direction, startValue: gf.kind === "value" ? sv : null, note: gf.note, status: gf.status, createdAt: gf.createdAt || Date.now() };
+      direction, startValue: gf.kind === "value" ? sv : null, agenda: gf.agenda, note: gf.note, status: gf.status, createdAt: gf.createdAt || Date.now() };
     const clean = T.normalizeState({ goals: [raw] }).goals[0];
     if (!clean) { App.toast("Confira os campos da meta"); return; }
     const list = App.state.goals, i = list.findIndex((g) => g.id === clean.id);
@@ -150,11 +152,12 @@
   let lg = null; // { id, date, value }
   A["goal-plus"] = (el) => {
     const g = goal(el.dataset.id); if (!g) return;
-    G.addLog(App.state, g.id, App.today(), 1, "add"); App.save(); App.render(); App.toast("+1 registrado");
+    const day = T.isValidDate(el.dataset.date) && el.dataset.date <= App.today() && el.dataset.date >= g.start ? el.dataset.date : App.today();
+    G.addLog(App.state, g.id, day, 1, "add"); App.save(); App.render(); App.toast("+1 registrado");
   };
   A["goal-log"] = (el) => {
     const g = goal(el.dataset.id); if (!g) return;
-    lg = { id: g.id, date: App.today(), value: g.kind === "count" ? "1" : "" };
+    lg = { id: g.id, date: T.isValidDate(el.dataset.date) && el.dataset.date <= App.today() && el.dataset.date >= g.start ? el.dataset.date : App.today(), value: g.kind === "count" ? "1" : "" };
     App.openSheet(logSheet);
   };
   function logSheet() {

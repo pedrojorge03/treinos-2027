@@ -367,3 +367,33 @@ select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #c5cad4; transition: transform .2s, background .2s; }
 .switch-row[aria-checked="true"] .sw { background: var(--accent); }
 .switch-row[aria-checked="true"] .sw::after { transform: translateX(20px); background: #fff; }
+
+/* ===== Agenda, semana navegável e compromissos ===== */
+.week-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.week-head > div { text-align: center; line-height: 1.25; } .week-head b { display: block; font-size: 1rem; }
+.icon-btn.sm { background: var(--card-2); }
+.day.sel .dot { outline: 2px solid var(--text); outline-offset: 2px; }
+.day.plan:not(.done) .dot { box-shadow: inset 0 0 0 2px var(--accent); color: #9cc2ff; background: transparent; }
+.day.ev { position: relative; } .day.ev::after { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #b9a4ff; position: absolute; bottom: 0; left: calc(50% - 2.5px); }
+.cal-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.cal.big { gap: 4px; }
+.cal.big .cell { aspect-ratio: 1 / 1.12; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: .95rem; }
+.cal .cell .dots { display: flex; gap: 3px; min-height: 6px; }
+.d-plan, .d-ev { display: inline-block; width: 6px; height: 6px; border-radius: 50%; }
+.d-plan { background: transparent; box-shadow: inset 0 0 0 1.5px #7fb0ff; } .cal .cell.done .d-plan { box-shadow: inset 0 0 0 1.5px #fff; }
+.d-ev { background: #b9a4ff; } .cal .cell.done .d-ev { background: #fff; }
+.legend .d-plan.lg, .legend .d-ev.lg { width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+.legend .d-plan.lg { box-shadow: inset 0 0 0 2px #7fb0ff; background: transparent; }
+.grow, .evrow { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.grow:last-child, .evrow:last-child { border-bottom: 0; }
+.grow-main, .ev-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; min-height: 44px; }
+.ev-main { display: block; }
+.grow-main b, .ev-main b { display: block; font-weight: 700; overflow-wrap: anywhere; } .grow-main i, .ev-main i { display: block; font-style: normal; color: var(--muted); font-size: .8rem; margin-top: 1px; }
+.gtick { flex: 0 0 24px; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; color: #fff; }
+.grow.ok .gtick { background: var(--good); border-color: var(--good); } .gtick svg { width: 14px; height: 14px; stroke-width: 3.5; }
+.grow-acts { display: flex; gap: 6px; flex-shrink: 0; }
+.ev-check { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 10px; background: var(--card-2); display: grid; place-items: center; color: transparent; }
+.ev-check svg { width: 18px; height: 18px; stroke-width: 3.5; } .evrow.done .ev-check { background: var(--accent); color: #fff; }
+.evrow.done .ev-main b { text-decoration: line-through; color: var(--muted); }
+.tabs button { font-size: .62rem; } .tabs button span { white-space: nowrap; }
+@media (max-width: 380px) { .tabs button { font-size: .58rem; } .tabs button svg { width: 22px; height: 22px; } }

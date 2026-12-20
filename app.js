@@ -2,14 +2,15 @@
 (function () {
   "use strict";
   const T = window.Treinos;
-  const App = (window.App = { T, actions: {}, inputs: {}, changes: {}, views: {}, ui: { tab: "hoje", prog: "calendario", workoutOpen: false, sheet: null } });
+  const App = (window.App = { T, actions: {}, inputs: {}, changes: {}, views: {}, ui: { tab: "hoje", prog: "estatisticas", workoutOpen: false, sheet: null, sel: null } });
   let currentState = null;
+  const A = App.actions;
   Object.defineProperty(App, "state", { enumerable: true, get: () => currentState, set: (v) => { currentState = v; T.use(v); } });
 
   const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
   const WEEKDAYS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
   const WD_LETTER = ["D", "S", "T", "Q", "Q", "S", "S"];
-  const TABS = ["hoje", "treino", "dieta", "progresso", "ajustes"];
+  const TABS = ["hoje", "agenda", "treino", "dieta", "progresso", "ajustes"];
 
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const num1 = (n) => n.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -134,6 +135,7 @@
   App.kcalOn = () => App.state.prefs.showCalories;
 
   /* ---------- Atalhos de dados ---------- */
+  App.canPlan = (date) => T.isValidDate(date) && date >= T.MIN_DATE && date <= "2100-12-31";
   App.canEdit = (date) => T.isValidDate(date) && date >= T.MIN_DATE && date <= App.today(); // fora do plano de 2027 também vale (só não conta na meta)
   function toggleDay(date) {
     const st = App.state;
@@ -169,10 +171,12 @@
     return seen.slice(0, 6);
   }
   const canSaveActivity = () => !!tp.label.trim() && App.state.savedActivities.length < 20 && !App.state.savedActivities.some((n) => n.toLowerCase() === tp.label.trim().toLowerCase());
-  App.openTrainPicker = (date) => {
-    if (!App.canEdit(date)) return;
+  App.openTrainPicker = (date, mode) => {
+    mode = mode === "plan" ? "plan" : "done";
+    if (mode === "done" ? !App.canEdit(date) : !App.canPlan(date)) return;
     const e = App.state.days[date], p = T.planned(date);
-    tp = { date, type: e ? e.type : p.rest ? T.gymTypes()[0] : p.type, label: e ? e.label || "" : "" };
+    if (mode === "plan") tp = { date, mode, type: p.type, label: p.type === OTHER ? p.desc : "" };
+    else tp = { date, mode, type: e ? e.type : p.rest ? T.gymTypes()[0] : p.type, label: e ? e.label || "" : "" };
     App.openSheet(trainPickerSheet);
   };
   function trainPickerSheet() {
@@ -181,49 +185,58 @@
       <span>${esc(App.label(type))}${p.type === type ? " <em>planejado</em>" : ""}</span><i class="tick">${CHECK}</i></button>`;
     const recents = recentLabels();
     const needName = tp.type === OTHER && !tp.label.trim();
-    return `<p class="eyebrow">${esc(longDate(tp.date))}</p><h2>Qual treino você fez?</h2>
+    const plan = tp.mode === "plan", ov = App.state.plans[tp.date];
+    return `<p class="eyebrow">${esc(longDate(tp.date))}</p><h2>${plan ? "O que você vai fazer?" : "Qual treino você fez?"}</h2>
       <p class="label" style="margin:16px 0 4px">Academia</p>${T.gymTypes().map(row).join("")}
       <p class="label" style="margin:16px 0 4px">Cardio e outras atividades</p>${T.CARDIO_KINDS.filter((k) => k !== OTHER).map(row).join("")}
       ${App.state.savedActivities.map((n) => `<button type="button" class="opt-row" data-act="tp-saved" data-label="${esc(n)}" aria-pressed="${tp.type === OTHER && tp.label === n}"><span>${esc(n)}</span><i class="tick">${CHECK}</i></button>`).join("")}${row(OTHER)}
+      ${plan ? `<button type="button" class="opt-row" data-act="tp-sel" data-type="${T.REST}" aria-pressed="${tp.type === T.REST}"><span>Descanso</span><i class="tick">${CHECK}</i></button>` : ""}
       ${tp.type === OTHER ? `<label class="field"><span>Nome da atividade</span><input type="text" id="tpLabel" data-input="tp-label" value="${esc(tp.label)}" maxlength="40" placeholder="Ex.: Natação, Jiu-jitsu, Caminhada" autocomplete="off"></label>
         <button type="button" class="link-inline" id="tpSave" data-act="tp-save-activity" style="margin-top:8px" ${canSaveActivity() ? "" : "hidden"}>Salvar este nome nos meus tipos</button>
         ${recents.length ? `<div class="chips" style="margin-top:10px">${recents.map((r) => `<button type="button" class="chip" data-act="tp-recent" data-label="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}` : ""}
-      <button type="button" class="btn primary" id="tpDone" data-act="tp-done" ${needName ? "disabled" : ""}>${CHECK} ${e ? "Salvar alteração" : "Concluído"}</button>
+      <button type="button" class="btn primary" id="tpDone" data-act="tp-done" ${needName ? "disabled" : ""}>${CHECK} ${plan ? "Salvar plano" : e ? "Salvar alteração" : "Concluído"}</button>
+      ${plan && ov ? '<button type="button" class="btn secondary" data-act="plan-clear" data-date="' + tp.date + '">Voltar ao padrão da semana</button>' : ""}
       <button type="button" class="link" data-act="close">Cancelar</button>`;
   }
 
   /* ---------- Telas: Hoje ---------- */
   function workoutOf(date) { return App.state.workouts.filter((w) => w.date === date); }
 
-  function todayCard(S, t) {
-    const st = App.state, p = T.planned(t);
+  function trainCard(S, date) {
+    const st = App.state, t = App.today(), p = T.planned(date);
+    const isToday = date === t, future = date > t;
     let note = "";
-    if (!S.started) {
+    if (isToday && !S.started) {
       const n = S.daysToStart;
       note = `<section class="card note"><p><b>O plano “${planName()}” começa em ${n} ${n === 1 ? "dia" : "dias"}</b> (${brDate(T.plan().start)}). Até lá, tudo o que você registrar fica no histórico, mas <b>não conta na meta do plano</b>.</p>
         ${App.isTest() ? "" : '<button type="button" class="link-inline" data-act="tab" data-tab="ajustes">Quer só experimentar? Use o modo teste em Ajustes</button>'}</section>`;
-    } else if (S.ended) {
+    } else if (isToday && S.ended) {
       note = `<section class="card note"><p><b>O plano “${planName()}” terminou</b> em ${brDate(T.plan().end)}: ${S.done} de ${S.targetTotal} treinos, média de ${num1(S.avg)} por semana. Novos registros ficam no histórico e nas suas metas.</p></section>`;
     }
-    const e = st.days[t], ws = workoutOf(t), cs = st.cardio.filter((c) => c.date === t);
+    const e = st.days[date], ws = workoutOf(date), cs = st.cardio.filter((c) => c.date === date);
     const lw = ws[ws.length - 1], lc = cs[cs.length - 1];
     const logged = (lw ? `<button type="button" class="logged" data-act="wk-detail" data-id="${esc(lw.id)}">${CHECK}<span>Treino registrado · ${T.workoutStats(lw).sets} séries</span><i>ver</i></button>` : "")
       + (lc ? `<button type="button" class="logged" data-act="cd-detail" data-id="${esc(lc.id)}">${CHECK}<span>Cardio registrado · ${esc(lc.kind === "Outro" && lc.name ? lc.name : lc.kind)}${lc.minutes ? " · " + lc.minutes + " min" : ""}</span><i>ver</i></button>` : "");
     let action;
     if (e) {
       action = `<div class="done-state">${CHECK} Treino feito · ${esc(App.dayLabel(e))}</div>
-        ${T.inPlan(t) ? "" : `<p class="muted small center" style="margin-top:8px">Fora do plano “${planName()}”: fica no histórico e não conta na meta.</p>`}
-        ${T.CARDIO_KINDS.includes(e.type) && !lc ? `<button type="button" class="btn secondary" data-act="cd-new" data-kind="${esc(e.type)}" data-name="${esc(e.label || "")}">Registrar detalhes do cardio (tempo, distância)</button>` : ""}
-        <div class="link-row"><button type="button" class="link" data-act="tp-open" data-date="${t}">Alterar treino</button>
-        <button type="button" class="link" data-act="toggle" data-date="${t}">Desfazer</button></div>`;
+        ${T.inPlan(date) ? "" : `<p class="muted small center" style="margin-top:8px">Fora do plano “${planName()}”: fica no histórico e não conta na meta.</p>`}
+        ${T.CARDIO_KINDS.includes(e.type) && !lc ? `<button type="button" class="btn secondary" data-act="cd-new" data-kind="${esc(e.type)}" data-name="${esc(e.label || "")}" data-date="${date}">Registrar detalhes do cardio (tempo, distância)</button>` : ""}
+        <textarea data-input="day-note" data-date="${date}" maxlength="500" rows="2" placeholder="Anotação do treino (opcional)" aria-label="Anotação do treino" class="meal-text" style="margin-top:12px">${esc(e.note)}</textarea>
+        <div class="link-row"><button type="button" class="link" data-act="tp-open" data-date="${date}">Alterar treino</button>
+        <button type="button" class="link" data-act="toggle" data-date="${date}">Desfazer</button></div>`;
+    } else if (future) {
+      action = `<button type="button" class="btn primary" data-act="tp-plan" data-date="${date}">${p.custom ? "Mudar o treino programado" : "Programar treino deste dia"}</button>
+        ${p.custom ? `<button type="button" class="link" data-act="plan-clear" data-date="${date}">Voltar ao padrão da semana</button>` : ""}`;
     } else {
-      action = `<button type="button" class="btn primary" data-act="tp-open" data-date="${t}">${CHECK} Marcar treino de hoje</button>`;
+      action = `<button type="button" class="btn primary" data-act="tp-open" data-date="${date}">${CHECK} ${isToday ? "Marcar treino de hoje" : "Marcar treino deste dia"}</button>
+        <div class="link-row"><button type="button" class="link" data-act="tp-plan" data-date="${date}">Mudar o planejado</button>${p.custom ? `<button type="button" class="link" data-act="plan-clear" data-date="${date}">Padrão da semana</button>` : ""}</div>`;
     }
-    return note + `<section class="card"><p class="label">${T.inPlan(t) ? "Treino planejado" : "Treino da semana"}</p>
-      <h2>${esc(App.planName(t))}</h2><p class="muted small" style="margin-top:2px">${esc(p.time)}</p>
-      ${logged}${action}
-      </section>`;
+    return note + `<section class="card"><p class="label">${p.custom ? "Treino programado" : T.inPlan(date) ? "Treino planejado" : "Treino da semana"}</p>
+      <h2>${esc(p.name)}</h2>${p.time ? `<p class="muted small" style="margin-top:2px">${esc(p.time)}</p>` : ""}
+      ${logged}${action}</section>`;
   }
+  App.trainCard = trainCard;
 
   function activeCard() {
     const a = App.state.active;
@@ -233,22 +246,27 @@
       <button type="button" class="btn-sm primary" data-act="wk-open">Continuar</button></div></section>`;
   }
 
-  function weekCard(S, t) {
-    const W = T.weekFor(App.state, t);
-    const goal = S.goal;
-    const hit = W.count >= goal;
-    const msg = hit ? "Meta da semana batida" : `Faltam ${goal - W.count} para a meta da semana`;
-    return `<section class="card"><div class="row"><p class="label" style="margin:0">Esta semana</p>
-        <b>${W.count}<span class="muted">/${goal}</span></b></div>
+  function weekCard(S, ref) {
+    const t = App.today(), st = App.state;
+    const W = T.weekFor(st, t, ref), goal = S.goal;
+    const hit = W.count >= goal, thisWeek = W.days.some((d) => d.today);
+    const label = thisWeek ? "Esta semana" : `${shortDate(W.days[0].date)} a ${shortDate(W.days[6].date)}`;
+    const msg = !thisWeek && W.days[6].date < t ? `${W.count} de ${goal} treinos nessa semana` : hit ? "Meta da semana batida" : `Faltam ${goal - W.count} para a meta da semana`;
+    const sel = ref;
+    return `<section class="card"><div class="week-head">
+        <button type="button" class="icon-btn sm" data-act="week-nav" data-dir="-1" aria-label="Semana anterior"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <div><b>${label}</b><span class="muted small">${W.count}/${goal} treinos</span></div>
+        <button type="button" class="icon-btn sm" data-act="week-nav" data-dir="1" aria-label="Próxima semana"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
       <div class="week">${W.days.map((d) => {
-        const off = !App.canEdit(d.date);
-        const dt = T.parse(d.date);
-        return `<button type="button" class="day${d.done ? " done" : ""}${d.today ? " today" : ""}" data-act="open" data-date="${d.date}" ${off ? "disabled" : ""}
-          aria-label="${esc(longDate(d.date))}${d.done ? ", treino feito" : ""}">
+        const dt = T.parse(d.date), p = T.planned(d.date), ev = T.eventsOn(st, d.date).length;
+        const cls = ["day", d.done ? "done" : "", d.today ? "today" : "", d.date === sel ? "sel" : "", !d.done && d.date >= t && !p.rest ? "plan" : "", ev ? "ev" : ""].filter(Boolean).join(" ");
+        return `<button type="button" class="${cls}" data-act="sel-day" data-date="${d.date}" aria-pressed="${d.date === sel}"
+          aria-label="${esc(longDate(d.date))}${d.done ? ", treino feito" : ""}${ev ? ", com compromissos" : ""}">
           <span>${WD_LETTER[dt.getDay()]}</span><span class="dot">${d.done ? CHECK : dt.getDate()}</span></button>`;
       }).join("")}</div>
       <div class="bar${hit ? " good" : ""}"><i style="width:${Math.min(100, (W.count / goal) * 100)}%"></i></div>
-      <p class="muted small" style="margin-top:10px">${msg}</p></section>`;
+      <p class="muted small" style="margin-top:10px">${msg}</p>
+      <div class="link-row" style="margin-top:6px"><button type="button" class="link" data-act="week-plan" data-date="${W.days[0].date}">Programar a semana</button>${thisWeek && !App.ui.sel ? "" : '<button type="button" class="link" data-act="week-today">Voltar para hoje</button>'}</div></section>`;
   }
 
   function yearCard(S) {
@@ -278,9 +296,13 @@
   }
 
   App.views.hoje = (S) => {
-    const t = App.today();
-    return `<header class="top"><p class="eyebrow">${esc(longDate(t))}</p><h1>Hoje</h1></header>${activeCard()}${App.backupCard ? App.backupCard() : ""}${todayCard(S, t)}${App.shown("hoje.semana") ? weekCard(S, t) : ""}${App.shown("hoje.dieta") ? dietCard(t) : ""}${App.shown("hoje.metas") && App.goalsCard ? App.goalsCard() : ""}${App.shown("hoje.ano") ? yearCard(S) : ""}`;
+    const t = App.today(), d = App.ui.sel && App.ui.sel !== t ? App.ui.sel : t;
+    const isToday = d === t;
+    return `<header class="top"><p class="eyebrow">${esc(longDate(d))}${isToday ? " · hoje" : ""}</p><h1>${isToday ? "Hoje" : d < t ? "Dia passado" : "Dia programado"}</h1></header>${activeCard()}${App.backupCard ? App.backupCard() : ""}${App.shown("hoje.semana") ? weekCard(S, d) : ""}${App.dayAgenda ? App.dayAgenda(S, d) : trainCard(S, d)}${isToday && App.shown("hoje.dieta") ? dietCard(t) : ""}${App.shown("hoje.metas") && App.goalsCard ? App.goalsCard() : ""}${App.shown("hoje.ano") ? yearCard(S) : ""}`;
   };
+  A["sel-day"] = (el) => { App.ui.sel = el.dataset.date === App.today() ? null : el.dataset.date; App.render(); };
+  A["week-nav"] = (el) => { const base = App.ui.sel || App.today(); const n = T.addDays(base, 7 * Number(el.dataset.dir)); App.ui.sel = n === App.today() ? null : n; App.render(); };
+  A["week-today"] = () => { App.ui.sel = null; App.render(); };
 
   /* ---------- Telas: Progresso (calendário + estatísticas) ---------- */
   const calMin = { y: 2026, m: 0 }, calMax = { y: 2030, m: 11 };
@@ -295,25 +317,34 @@
     const mm = String(cal.m + 1).padStart(2, "0");
     const lead = T.dow(`${cal.y}-${mm}-01`);
     const days = new Date(cal.y, cal.m + 1, 0).getDate();
-    let count = 0, cells = "";
+    let count = 0, evCount = 0, cells = "";
     for (let i = 0; i < lead; i++) cells += '<span class="blank"></span>';
     for (let d = 1; d <= days; d++) {
       const date = `${cal.y}-${mm}-${String(d).padStart(2, "0")}`;
       const done = !!st.days[date] && date <= t;
+      const evs = T.eventsOn(st, date), p = T.planned(date);
       if (done) count++;
+      evCount += evs.length;
+      const planned = !done && !p.rest && (date >= t || p.custom);
+      const dots = (planned ? '<i class="d-plan"></i>' : "") + (evs.length ? '<i class="d-ev"></i>' : "");
       const cls = ["cell", !T.inPlan(date) ? "outplan" : "", date > t ? "future" : "", done ? "done" : "", date === t ? "today" : ""].join(" ").replace(/\s+/g, " ").trim();
-      cells += `<button type="button" class="${cls}" data-act="open" data-date="${date}" ${App.canEdit(date) ? "" : "disabled"}
-        aria-label="${esc(longDate(date))}${done ? ", treino feito" : ""}${T.inPlan(date) ? "" : ", fora do plano"}">${d}</button>`;
+      cells += `<button type="button" class="${cls}" data-act="open" data-date="${date}"
+        aria-label="${esc(longDate(date))}${done ? ", treino feito" : ""}${planned ? ", treino programado" : ""}${evs.length ? ", " + evs.length + " compromissos" : ""}"><span class="n">${d}</span><span class="dots">${dots}</span></button>`;
     }
-    return `<section class="card"><div class="cal-head">
+    return `<div class="cal-tools"><button type="button" class="btn-sm primary" data-act="ev-new" data-date="${t}">+ Compromisso</button>
+        <button type="button" class="btn-sm" data-act="week-plan" data-date="${T.addDays(t, -T.dow(t))}">Programar a semana</button>
+        <button type="button" class="btn-sm" data-act="cal-today">Hoje</button></div>
+      <section class="card"><div class="cal-head">
         <button type="button" class="icon-btn" data-act="cal" data-dir="-1" aria-label="Mês anterior" ${calIdx(cal) <= calIdx(calMin) ? "disabled" : ""}><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
-        <div style="text-align:center"><h2>${MONTHS[cal.m]} de ${cal.y}</h2><p class="muted small">${count} ${count === 1 ? "treino" : "treinos"} no mês</p></div>
+        <div style="text-align:center"><h2>${MONTHS[cal.m]} de ${cal.y}</h2><p class="muted small">${count} ${count === 1 ? "treino" : "treinos"} · ${evCount} ${evCount === 1 ? "compromisso" : "compromissos"}</p></div>
         <button type="button" class="icon-btn" data-act="cal" data-dir="1" aria-label="Próximo mês" ${calIdx(cal) >= calIdx(calMax) ? "disabled" : ""}><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
       </div>
-      <div class="cal">${WD_LETTER.map((l) => `<span class="wd">${l}</span>`).join("")}${cells}</div>
-      <div class="legend" style="margin-top:12px"><span><i style="background:var(--accent)"></i>dentro do plano (conta na meta)</span><span><i style="border:2px solid var(--accent);background:transparent"></i>fora do plano (só histórico)</span></div></section>
-      <p class="muted small" style="padding:0 4px">Toque em um dia para registrar. O plano “${planName()}” vai de ${brDate(T.plan().start)} a ${brDate(T.plan().end)}; só os dias dentro dele contam na meta. Dias futuros ficam bloqueados.</p>`;
+      <div class="cal big">${WD_LETTER.map((l) => `<span class="wd">${l}</span>`).join("")}${cells}</div>
+      <div class="legend" style="margin-top:12px"><span><i style="background:var(--accent)"></i>treino feito</span><span><i class="d-plan lg"></i>treino programado</span><span><i class="d-ev lg"></i>compromisso</span><span><i style="border:2px solid var(--accent);background:transparent"></i>fora do plano</span></div></section>
+      <p class="muted small" style="padding:0 4px">Toque em um dia para ver tudo dele: treino (feito ou programado), metas e compromissos. Você pode registrar dias passados e programar dias futuros. O plano “${planName()}” vai de ${brDate(T.plan().start)} a ${brDate(T.plan().end)}; só os dias dentro dele contam na meta.</p>`;
   }
+  App.views.agenda = (S) => `<header class="top"><p class="eyebrow">Treinos, metas e compromissos</p><h1>Agenda</h1></header>${viewCalendario(S)}`;
+  A["cal-today"] = () => { cal = calClamp(ymOf(App.today())); App.render(); };
 
   function chartSvg(S) {
     const bw = 12, gap = 4, left = 22, top = 8, h = 120;
@@ -382,10 +413,9 @@
 
   App.views.progresso = (S) => `<header class="top"><p class="eyebrow">Meta: ${S.goal} treinos por semana</p><h1>Progresso</h1></header>
     <div class="seg" role="tablist" aria-label="Seção">
-      <button type="button" role="tab" data-act="prog" data-prog="calendario" aria-selected="${App.ui.prog === "calendario"}">Calendário</button>
-      <button type="button" role="tab" data-act="prog" data-prog="estatisticas" aria-selected="${App.ui.prog === "estatisticas"}">Estatísticas</button>
+      <button type="button" role="tab" data-act="prog" data-prog="estatisticas" aria-selected="${App.ui.prog !== "metas"}">Estatísticas</button>
       <button type="button" role="tab" data-act="prog" data-prog="metas" aria-selected="${App.ui.prog === "metas"}">Metas</button></div>
-    ${App.ui.prog === "calendario" ? viewCalendario(S) : App.ui.prog === "metas" ? (App.renderMetas ? App.renderMetas(S) : "") : viewEstatisticas(S)}`;
+    ${App.ui.prog === "metas" ? (App.renderMetas ? App.renderMetas(S) : "") : viewEstatisticas(S)}`;
 
   /* ---------- Telas: Ajustes ---------- */
   App.peekTest = () => {
@@ -449,7 +479,9 @@
         <button type="button" class="link-inline" data-act="prefs-reset" style="margin-top:14px">Restaurar preferências padrão</button></section>
       <section class="card"><p class="label">Telas</p><p class="muted small">Escolha o que aparece em cada tela. Nada é apagado: só fica escondido.</p>
         <p class="label" style="margin:14px 0 2px">Hoje</p>
-        ${showRow("hoje.semana", "Semana em bolinhas")}${showRow("hoje.dieta", "Dieta de hoje")}${showRow("hoje.metas", "Suas metas")}${showRow("hoje.ano", "Resumo do plano")}
+        ${showRow("hoje.semana", "Semana em bolinhas")}${showRow("hoje.dieta", "Dieta de hoje")}${showRow("hoje.metas", "Suas metas (resumo)")}${showRow("hoje.ano", "Resumo do plano")}
+        <p class="label" style="margin:14px 0 2px">Agenda do dia (Hoje e Agenda)</p>
+        ${showRow("agenda.metas", "Metas do dia")}${showRow("agenda.eventos", "Compromissos")}
         <p class="label" style="margin:14px 0 2px">Estatísticas</p>
         ${showRow("stats.total", "Resumo e projeção")}${showRow("stats.treinos", "Treinos com séries e cardio")}${showRow("stats.semanas", "Semanas e gráfico")}${showRow("stats.meses", "Por mês")}${showRow("stats.tipos", "Por tipo de treino")}</section>
       <section class="card"><p class="label">Zona de perigo</p>
@@ -457,19 +489,6 @@
         <p class="muted small" style="margin-top:8px">${test ? "Só afeta o espaço de teste." : "Apaga treinos, refeições, plano alimentar e metas reais. Pede confirmação digitada."}</p></section>
       <p class="muted small" style="padding:0 4px">Plano “${planName()}”: ${brDate(T.plan().start)} a ${brDate(T.plan().end)} · semana de domingo a sábado.</p>`;
   };
-
-  /* ---------- Janela de um dia já marcado ---------- */
-  function daySheet(date) {
-    const e = App.state.days[date];
-    if (!e) return "";
-    return `<p class="eyebrow">${esc(longDate(date))}</p><h2>${esc(App.dayLabel(e))}</h2>
-      <p class="muted small" style="margin-top:2px">Planejado: ${esc(App.planName(date))}</p>
-      <div class="done-state">${CHECK} Treino feito</div>
-      <textarea data-input="day-note" data-date="${date}" maxlength="500" placeholder="Anotação (opcional)" aria-label="Anotação do treino">${esc(e.note)}</textarea>
-      <button type="button" class="btn secondary" data-act="tp-open" data-date="${date}">Alterar treino</button>
-      <button type="button" class="btn secondary" data-act="toggle" data-date="${date}">Remover treino deste dia</button>
-      <button type="button" class="link" data-act="close">Fechar</button>`;
-  }
 
   /* ---------- Render ---------- */
   const pad2 = (n) => String(n).padStart(2, "0");
@@ -512,7 +531,6 @@
   };
 
   /* ---------- Eventos ---------- */
-  const A = App.actions;
   A.tab = (el) => {
     App.ui.tab = TABS.includes(el.dataset.tab) ? el.dataset.tab : "hoje";
     history.replaceState(history.state, "", "#" + App.ui.tab);
@@ -520,14 +538,12 @@
   };
   A.prog = (el) => { App.ui.prog = el.dataset.prog; App.render(); };
   A.toggle = (el) => toggleDay(el.dataset.date);
-  A.open = (el) => {
-    const d = el.dataset.date;
-    if (!App.canEdit(d)) return;
-    if (App.state.days[d]) App.openSheet(() => daySheet(d)); else App.openTrainPicker(d);
-  };
-  A["tp-open"] = (el) => App.openTrainPicker(el.dataset.date);
+  A.open = (el) => { const d = el.dataset.date; if (App.canPlan(d)) App.openDay(d); };
+  A["tp-open"] = (el) => App.openTrainPicker(el.dataset.date, "done");
+  A["tp-plan"] = (el) => App.openTrainPicker(el.dataset.date, "plan");
+  A["plan-clear"] = (el) => { delete App.state.plans[el.dataset.date]; save(); if (App.ui.sheet) App.closeSheet(); App.render(); App.toast("De volta ao padrão da semana"); };
   A["tp-sel"] = (el) => {
-    if (!T.isType(el.dataset.type)) return;
+    if (!(T.isType(el.dataset.type) || (tp.mode === "plan" && el.dataset.type === T.REST))) return;
     tp.type = el.dataset.type; App.refreshSheet();
     const i = $("tpLabel"); if (i) i.focus();
   };
@@ -540,9 +556,10 @@
   };
   A["tp-recent"] = (el) => { tp.label = el.dataset.label; App.refreshSheet(); };
   A["tp-done"] = () => {
-    if (!tp || !App.canEdit(tp.date)) return;
+    if (!tp || !(tp.mode === "plan" ? App.canPlan(tp.date) : App.canEdit(tp.date))) return;
     const label = tp.type === OTHER ? tp.label.trim().slice(0, 40) : "";
     if (tp.type === OTHER && !label) { App.toast("Escreva o nome da atividade"); return; }
+    if (tp.mode === "plan") { App.state.plans[tp.date] = { type: tp.type, label }; save(); App.closeSheet(); App.render(); App.toast("Treino programado"); return; }
     const old = App.state.days[tp.date];
     App.state.days[tp.date] = { type: tp.type, label, note: old ? old.note : "" };
     App.vibrate(18);
@@ -728,8 +745,8 @@
   App.start = function () {
     App.state = load();
     const h = location.hash.slice(1);
-    App.ui.tab = TABS.includes(h) ? h : h === "calendario" || h === "estatisticas" ? "progresso" : "hoje";
-    if (h === "estatisticas") App.ui.prog = "estatisticas";
+    App.ui.tab = TABS.includes(h) ? h : h === "calendario" ? "agenda" : h === "estatisticas" || h === "metas" ? "progresso" : "hoje";
+    if (h === "metas") App.ui.prog = "metas";
     App.render();
     if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {});
   };

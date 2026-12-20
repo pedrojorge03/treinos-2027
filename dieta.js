@@ -200,7 +200,9 @@
         <button type="button" class="btn-sm" data-act="meal-edit" data-key="${esc(m.key)}">Editar</button></div>
         <div class="plan-body">${planHtml(m, null) || '<p class="muted small">Sem alimentos cadastrados. Toque em Editar para incluir.</p>'}</div></section>`).join("")}
       <button type="button" class="btn secondary" data-act="meal-add">+ Adicionar refeição</button>
-      ${d.sections.map((sec) => `<details class="card sec"><summary><b>${esc(sec.title)}</b></summary><div class="sec-body">${sec.lines.map((l) => (/^[A-ZÁÂÃÉÊÍÓÔÕÚÇ ,/()-]{4,40}$/.test(l) ? `<p class="sec-h">${esc(l)}</p>` : `<p>${esc(l)}</p>`)).join("")}</div></details>`).join("")}`;
+      ${d.sections.map((sec, i) => `<details class="card sec"><summary><b>${esc(sec.title)}</b></summary><div class="sec-body">${sec.lines.map((l) => (/^[A-ZÁÂÃÉÊÍÓÔÕÚÇ ,/()-]{4,40}$/.test(l) ? `<p class="sec-h">${esc(l)}</p>` : `<p>${esc(l)}</p>`)).join("")}
+        <button type="button" class="link-inline" data-act="sec-edit" data-i="${i}" style="margin-top:10px">Editar esta seção</button></div></details>`).join("")}
+      <button type="button" class="btn secondary" data-act="sec-new">+ Adicionar seção (orientações, anotações…)</button>`;
   }
 
   async function refreshPdfFlag() {
@@ -459,5 +461,33 @@
     if (!confirm("Excluir este alimento?")) return;
     App.state.customFoods = App.state.customFoods.filter((f) => f.id !== el.dataset.id);
     App.save(); App.render(); fd = null; App.openSheet(foodsSheet);
+  };
+
+  /* ---------- Seções de texto do plano (orientações, lista de substituição…) ---------- */
+  let sx = null; // { i, title, text }
+  A["sec-edit"] = (el) => { const d = ensureDiet(), i = Number(el.dataset.i), sec = d.sections[i]; if (!sec) return; sx = { i, title: sec.title, text: sec.lines.join("\n") }; App.openSheet(secSheet, { tall: true }); };
+  A["sec-new"] = () => { ensureDiet(); sx = { i: null, title: "", text: "" }; App.openSheet(secSheet, { tall: true }); };
+  function secSheet() {
+    return `<p class="eyebrow">Plano alimentar</p><h2>${sx.i === null ? "Nova seção" : "Editar seção"}</h2>
+      <label class="field"><span>Título</span><input type="text" data-input="sx-title" value="${esc(sx.title)}" maxlength="80" placeholder="Ex.: Orientações, Observações da consulta" autocomplete="off"></label>
+      <label class="field"><span>Texto (um parágrafo por linha)</span><textarea class="meal-text" rows="9" data-input="sx-text" placeholder="Escreva ou cole o texto aqui">${esc(sx.text)}</textarea></label>
+      <button type="button" class="btn primary" data-act="sx-save">Salvar seção</button>
+      ${sx.i === null ? "" : '<button type="button" class="btn danger" data-act="sx-del">Excluir esta seção</button>'}
+      <button type="button" class="link" data-act="close">Cancelar</button>`;
+  }
+  App.inputs["sx-title"] = (el) => { sx.title = el.value; };
+  App.inputs["sx-text"] = (el) => { sx.text = el.value; };
+  A["sx-save"] = () => {
+    const title = sx.title.replace(/\s+/g, " ").trim(), lines = sx.text.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (!title) { App.toast("Dê um título à seção"); return; }
+    if (!lines.length) { App.toast("Escreva o texto da seção"); return; }
+    const d = ensureDiet();
+    if (sx.i === null) { if (d.sections.length >= 10) { App.toast("Limite de 10 seções"); return; } d.sections.push({ title, lines }); } else d.sections[sx.i] = { title, lines };
+    App.state.diet = T.normalizeDiet(d); App.save(); App.closeSheet(); App.render(); App.toast("Seção salva");
+  };
+  A["sx-del"] = () => {
+    if (!confirm("Excluir esta seção do plano?")) return;
+    const d = ensureDiet(); d.sections.splice(sx.i, 1);
+    App.state.diet = T.normalizeDiet(d); App.save(); App.closeSheet(); App.render();
   };
 })();

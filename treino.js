@@ -390,12 +390,12 @@
   function rtSheet() {
     const own = (App.state.customRoutines || []).some((r) => r.key === rt.key);
     const renamed = !own && !!App.state.routineNames[rt.key];
-    return `<p class="eyebrow">${own ? "Treino criado por você" : "Treino da academia"}</p><h2>Editar nome</h2>
+    return `<p class="eyebrow">${own ? "Treino criado por você" : "Treino que já vinha pronto"}</p><h2>Editar treino</h2>
       <label class="field"><span>Nome do treino</span><input type="text" data-input="rt-name" value="${esc(rt.value)}" maxlength="${T.NAME_MAX}" autocomplete="off" aria-label="Nome do treino"></label>
       <p class="muted small" style="margin-top:8px">${own ? "" : "Nome original: " + esc(rt.key) + ". "}O novo nome vale em todo o site, inclusive nos treinos que você já registrou.</p>
       <button type="button" class="btn primary" data-act="rt-save">Salvar nome</button>
       ${renamed ? '<button type="button" class="btn secondary" data-act="rt-reset">Voltar ao nome original</button>' : ""}
-      ${own ? '<button type="button" class="btn danger" data-act="rt-delete">Excluir este treino</button>' : ""}
+      <button type="button" class="btn danger" data-act="rt-delete">Excluir este treino</button>
       <button type="button" class="link" data-act="close">Cancelar</button>`;
   }
   App.inputs["rt-name"] = (el) => { rt.value = el.value; };
@@ -406,8 +406,12 @@
   };
   A["rt-reset"] = () => { T.renameRoutine(App.state, rt.key, ""); App.save(); App.closeSheet(); App.render(); App.toast("Nome original restaurado"); };
 
+  A["rt-restore"] = () => {
+    const n = T.restoreDefaultRoutines(App.state).count;
+    App.save(); App.render(); App.toast(n === 1 ? "1 treino padrão restaurado" : n + " treinos padrão restaurados");
+  };
   A["rt-delete"] = () => {
-    if (!confirm("Excluir este treino? O histórico continua salvo e os dias já marcados viram \"Outro\" com o nome dele. Se ele estava na rotina semanal, o dia vira descanso.")) return;
+    if (!confirm("Excluir este treino? O histórico continua salvo e os dias já marcados viram \"Outro\" com o nome dele. Se ele estava na rotina semanal, o dia vira descanso. Dá para criar de novo ou restaurar os treinos padrão depois.")) return;
     const r = T.deleteRoutine(App.state, rt.key);
     if (!r.ok) { App.toast(r.error); return; }
     App.save(); App.closeSheet(); App.render(); App.toast("Treino excluído");
@@ -462,7 +466,7 @@
     cd = { id: null, date: App.today(), kind: "HYROX", name: "", minutes: "", km: "", note: "", ...init };
     App.openSheet(cardioSheet);
   }
-  A["cd-new"] = (el) => openCardio({ kind: T.CARDIO_KINDS.includes(el.dataset.kind) ? el.dataset.kind : "HYROX", name: el.dataset.name || "" });
+  A["cd-new"] = (el) => openCardio({ kind: T.CARDIO_KINDS.includes(el.dataset.kind) ? el.dataset.kind : "HYROX", name: el.dataset.name || "", date: T.isValidDate(el.dataset.date) && el.dataset.date <= App.today() ? el.dataset.date : App.today() });
   function cardioSheet() {
     return `<p class="eyebrow">Cardio</p><h2>${cd.id ? "Editar cardio" : "Registrar cardio"}</h2>
       <div class="chips" role="group" aria-label="Tipo de cardio">${T.CARDIO_KINDS.map((k) => `<button type="button" class="chip" data-act="cd-kind" data-kind="${esc(k)}" aria-pressed="${cd.kind === k}">${esc(k)}</button>`).join("")}</div>
@@ -550,8 +554,9 @@
       ${a ? `<section class="card live"><p class="label">Treino em andamento</p><div class="row"><div><h2>${esc(a.name)}</h2><p class="muted small"><span class="wk-time">${App.clock(Math.floor((Date.now() - a.startedAt) / 1000))}</span> · ${a.exercises.length} ${a.exercises.length === 1 ? "exercício" : "exercícios"}</p></div>
         <button type="button" class="btn-sm primary" data-act="wk-open">Continuar</button></div></section>` : `<section class="card"><p class="label">Iniciar treino</p>
         <button type="button" class="btn primary" style="margin-top:0" data-act="wk-start" data-key="">+ Treino vazio</button>
-        <p class="label" style="margin-top:20px">Meus treinos</p><div class="routines">${T.gymTypes().map(routine).join("")}</div>
+        <p class="label" style="margin-top:20px">Meus treinos</p><div class="routines">${T.gymTypes().map(routine).join("") || '<p class="muted small">Você não tem treinos na lista. Crie um novo abaixo.</p>'}</div>
         <button type="button" class="btn secondary" data-act="rt-new" style="margin-top:10px">+ Novo treino</button>
+        ${st.removedRoutines.length ? '<button type="button" class="link-inline" data-act="rt-restore" style="margin-top:6px">Restaurar treinos padrão excluídos (' + st.removedRoutines.length + ')</button>' : ""}
         <p class="muted small" style="margin-top:10px">Toque no lápis para mudar o nome de um treino ou criar o seu. Ao iniciar, os exercícios da última vez já vêm preenchidos, com as cargas anteriores como referência.</p></section>`}
       <section class="card"><p class="label">Cardio</p>
         <div class="quick">${T.CARDIO_KINDS.filter((k) => k !== "Outro").map((k) => `<button type="button" data-act="cd-new" data-kind="${esc(k)}"><span>${esc(k)}</span></button>`).join("")}${App.state.savedActivities.map((n) => `<button type="button" data-act="cd-new" data-kind="Outro" data-name="${esc(n)}"><span>${esc(n)}</span></button>`).join("")}<button type="button" data-act="cd-new" data-kind="Outro"><span>Outro</span></button></div>
