@@ -132,26 +132,55 @@
     if (!App.canEdit(date)) return;
     if (st.days[date]) delete st.days[date];
     else {
-      st.days[date] = { type: T.planned(date).type, note: "" };
+      st.days[date] = { type: T.planned(date).type, label: "", note: "" };
       try { navigator.vibrate && navigator.vibrate(18); } catch (e) {}
     }
-    save(); App.render();
+    save();
+    if (!st.days[date] && App.ui.sheet) App.closeSheet();
+    App.render();
   }
   // Marca o dia como treinado (usado quando um treino é finalizado). Só dentro do plano.
-  App.autoCheckin = (date, hint) => {
+  App.autoCheckin = (date, hint, label) => {
     const st = App.state;
     if (!App.canEdit(date) || st.days[date]) return false;
-    st.days[date] = { type: T.TYPES.includes(hint) ? hint : T.planned(date).type, note: "" };
+    const type = T.TYPES.includes(hint) ? hint : T.planned(date).type;
+    st.days[date] = { type, label: type === "Outro" ? String(label || "").slice(0, 40) : "", note: "" };
     return true;
   };
 
-  /* ---------- Telas: Hoje ---------- */
-  function chips(date, selected) {
-    return `<div class="chips" role="group" aria-label="Tipo de treino">${T.TYPES.map((t) =>
-      `<button type="button" class="chip" data-act="type" data-date="${date}" data-type="${esc(t)}" aria-pressed="${t === selected}">${esc(App.label(t))}</button>`).join("")}</div>`;
+  /* ---------- Escolher o treino do dia ---------- */
+  const OTHER = "Outro";
+  let tp = null; // { date, type, label }
+  App.dayLabel = (e) => T.activityName(App.state, e.type, e.label);
+  function recentLabels() {
+    const st = App.state, seen = [];
+    const add = (x) => { x = (x || "").trim(); if (x && !seen.includes(x)) seen.push(x); };
+    Object.keys(st.days).sort().reverse().forEach((k) => add(st.days[k].label));
+    st.cardio.slice().reverse().forEach((c) => add(c.name));
+    return seen.slice(0, 6);
   }
-  App.chips = chips;
+  App.openTrainPicker = (date) => {
+    if (!App.canEdit(date)) return;
+    const e = App.state.days[date], p = T.planned(date);
+    tp = { date, type: e ? e.type : p.type, label: e ? e.label || "" : "" };
+    App.openSheet(trainPickerSheet);
+  };
+  function trainPickerSheet() {
+    const p = T.planned(tp.date), e = App.state.days[tp.date];
+    const row = (type) => `<button type="button" class="opt-row" data-act="tp-sel" data-type="${esc(type)}" aria-pressed="${tp.type === type}">
+      <span>${esc(App.label(type))}${p.type === type ? " <em>planejado</em>" : ""}</span><i class="tick">${CHECK}</i></button>`;
+    const recents = recentLabels();
+    const needName = tp.type === OTHER && !tp.label.trim();
+    return `<p class="eyebrow">${esc(longDate(tp.date))}</p><h2>Qual treino você fez?</h2>
+      <p class="label" style="margin:16px 0 4px">Academia</p>${T.GYM_TYPES.map(row).join("")}
+      <p class="label" style="margin:16px 0 4px">Cardio e outras atividades</p>${T.CARDIO_KINDS.filter((k) => k !== OTHER).map(row).join("")}${row(OTHER)}
+      ${tp.type === OTHER ? `<label class="field"><span>Nome da atividade</span><input type="text" id="tpLabel" data-input="tp-label" value="${esc(tp.label)}" maxlength="40" placeholder="Ex.: Natação, Jiu-jitsu, Caminhada" autocomplete="off"></label>
+        ${recents.length ? `<div class="chips" style="margin-top:10px">${recents.map((r) => `<button type="button" class="chip" data-act="tp-recent" data-label="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}` : ""}
+      <button type="button" class="btn primary" id="tpDone" data-act="tp-done" ${needName ? "disabled" : ""}>${CHECK} ${e ? "Salvar alteração" : "Concluído"}</button>
+      <button type="button" class="link" data-act="close">Cancelar</button>`;
+  }
 
+  /* ---------- Telas: Hoje ---------- */
   function workoutOf(date) { return App.state.workouts.filter((w) => w.date === date); }
 
   function todayCard(S, t) {
@@ -172,22 +201,19 @@
     const e = st.days[t], ws = workoutOf(t), cs = st.cardio.filter((c) => c.date === t);
     const lw = ws[ws.length - 1], lc = cs[cs.length - 1];
     const logged = (lw ? `<button type="button" class="logged" data-act="wk-detail" data-id="${esc(lw.id)}">${CHECK}<span>Treino registrado · ${T.workoutStats(lw).sets} séries</span><i>ver</i></button>` : "")
-      + (lc ? `<button type="button" class="logged" data-act="cd-detail" data-id="${esc(lc.id)}">${CHECK}<span>Cardio registrado · ${esc(lc.kind)}${lc.minutes ? " · " + lc.minutes + " min" : ""}</span><i>ver</i></button>` : "");
+      + (lc ? `<button type="button" class="logged" data-act="cd-detail" data-id="${esc(lc.id)}">${CHECK}<span>Cardio registrado · ${esc(lc.kind === "Outro" && lc.name ? lc.name : lc.kind)}${lc.minutes ? " · " + lc.minutes + " min" : ""}</span><i>ver</i></button>` : "");
     let action;
     if (e) {
-      action = `<div class="done-state">${CHECK} Treino feito · ${esc(App.label(e.type))}</div>${chips(t, e.type)}
-        ${T.CARDIO_KINDS.includes(e.type) && !lc ? `<button type="button" class="btn secondary" data-act="cd-new" data-kind="${esc(e.type)}">Registrar detalhes do cardio (tempo, distância)</button>` : ""}
-        <button type="button" class="link" data-act="toggle" data-date="${t}">Desfazer</button>`;
-    } else if (!p.gym) {
-      action = `<p class="label" style="margin:18px 0 8px">Confirme o que você fez hoje</p>
-        <div class="quick">${T.CARDIO_KINDS.map((k) => `<button type="button" data-act="quick-cardio" data-kind="${esc(k)}">${CHECK}<span>${esc(k)}</span></button>`).join("")}</div>`;
+      action = `<div class="done-state">${CHECK} Treino feito · ${esc(App.dayLabel(e))}</div>
+        ${T.CARDIO_KINDS.includes(e.type) && !lc ? `<button type="button" class="btn secondary" data-act="cd-new" data-kind="${esc(e.type)}" data-name="${esc(e.label || "")}">Registrar detalhes do cardio (tempo, distância)</button>` : ""}
+        <div class="link-row"><button type="button" class="link" data-act="tp-open" data-date="${t}">Alterar treino</button>
+        <button type="button" class="link" data-act="toggle" data-date="${t}">Desfazer</button></div>`;
     } else {
-      action = `<button type="button" class="btn primary" data-act="toggle" data-date="${t}">${CHECK} Marcar treino de hoje</button>`;
+      action = `<button type="button" class="btn primary" data-act="tp-open" data-date="${t}">${CHECK} Marcar treino de hoje</button>`;
     }
     return `<section class="card"><p class="label">Treino planejado</p>
       <h2>${esc(App.planName(t))}</h2><p class="muted small" style="margin-top:2px">${esc(p.time)}</p>
       ${logged}${action}
-      ${p.gym && !st.active ? `<button type="button" class="btn secondary" data-act="wk-start" data-key="${esc(p.type)}">Iniciar treino com registro de séries</button>` : ""}
       </section>`;
   }
 
@@ -234,8 +260,10 @@
   function dietCard(t) {
     const m = T.mealsSummary(App.state, t);
     const hasPlan = !!App.state.diet;
+    const dk = window.Calories.dayKcal(App.state, T.mealSlots(App.state, t).filter((x) => !x.old), App.state.meals[t] || {});
     return `<section class="card"><div class="row"><div><p class="label">Dieta de hoje</p>
       <h2>${m.logged} de ${m.total} <span class="muted" style="font-weight:600">refeições registradas</span></h2>
+      ${dk.counted ? `<p class="muted small" style="margin-top:4px">≈ ${num0(dk.total)} kcal registradas${App.state.kcalGoal ? " de " + num0(App.state.kcalGoal) : ""}</p>` : ""}
       ${hasPlan ? "" : '<p class="muted small" style="margin-top:4px">Envie o PDF do seu plano na aba Dieta.</p>'}</div>
       <button type="button" class="btn-sm" data-act="tab" data-tab="dieta">Abrir</button></div>
       <div class="bar"><i style="width:${m.total ? (m.logged / m.total) * 100 : 0}%"></i></div></section>`;
@@ -373,15 +401,16 @@
       <p class="muted small" style="padding:0 4px">Plano: ${shortDate(T.PLAN_START)}/2027 a ${shortDate(T.PLAN_END)}/2027 · semana de domingo a sábado.</p>`;
   };
 
-  /* ---------- Janela de um dia (check-in manual) ---------- */
+  /* ---------- Janela de um dia já marcado ---------- */
   function daySheet(date) {
-    const e = App.state.days[date], p = T.planned(date);
-    return `<p class="eyebrow">${esc(longDate(date))}</p><h2>${esc(App.planName(date))}</h2><p class="muted small" style="margin-top:2px">${esc(p.time)}</p>
-      ${e
-        ? `<div class="done-state">${CHECK} Treino feito</div>${chips(date, e.type)}
-           <textarea data-input="day-note" data-date="${date}" maxlength="500" placeholder="Anotação (opcional)" aria-label="Anotação do treino">${esc(e.note)}</textarea>
-           <button type="button" class="btn secondary" data-act="toggle" data-date="${date}">Remover treino deste dia</button>`
-        : `<button type="button" class="btn primary" data-act="toggle" data-date="${date}">${CHECK} Marcar treino neste dia</button>`}
+    const e = App.state.days[date];
+    if (!e) return "";
+    return `<p class="eyebrow">${esc(longDate(date))}</p><h2>${esc(App.dayLabel(e))}</h2>
+      <p class="muted small" style="margin-top:2px">Planejado: ${esc(App.planName(date))}</p>
+      <div class="done-state">${CHECK} Treino feito</div>
+      <textarea data-input="day-note" data-date="${date}" maxlength="500" placeholder="Anotação (opcional)" aria-label="Anotação do treino">${esc(e.note)}</textarea>
+      <button type="button" class="btn secondary" data-act="tp-open" data-date="${date}">Alterar treino</button>
+      <button type="button" class="btn secondary" data-act="toggle" data-date="${date}">Remover treino deste dia</button>
       <button type="button" class="link" data-act="close">Fechar</button>`;
   }
 
@@ -434,18 +463,28 @@
   };
   A.prog = (el) => { App.ui.prog = el.dataset.prog; App.render(); };
   A.toggle = (el) => toggleDay(el.dataset.date);
-  A.type = (el) => {
-    const e = App.state.days[el.dataset.date];
-    if (e && T.TYPES.includes(el.dataset.type)) { e.type = el.dataset.type; save(); App.render(); }
+  A.open = (el) => {
+    const d = el.dataset.date;
+    if (!App.canEdit(d)) return;
+    if (App.state.days[d]) App.openSheet(() => daySheet(d)); else App.openTrainPicker(d);
   };
-  A["quick-cardio"] = (el) => {
-    const t = App.today();
-    if (!App.canEdit(t) || !T.CARDIO_KINDS.includes(el.dataset.kind)) return;
-    App.state.days[t] = { type: el.dataset.kind, note: "" };
+  A["tp-open"] = (el) => App.openTrainPicker(el.dataset.date);
+  A["tp-sel"] = (el) => {
+    if (!T.TYPES.includes(el.dataset.type)) return;
+    tp.type = el.dataset.type; App.refreshSheet();
+    const i = $("tpLabel"); if (i) i.focus();
+  };
+  App.inputs["tp-label"] = (el) => { tp.label = el.value.slice(0, 40); const b = $("tpDone"); if (b) b.disabled = tp.type === OTHER && !tp.label.trim(); };
+  A["tp-recent"] = (el) => { tp.label = el.dataset.label; App.refreshSheet(); };
+  A["tp-done"] = () => {
+    if (!tp || !App.canEdit(tp.date)) return;
+    const label = tp.type === OTHER ? tp.label.trim().slice(0, 40) : "";
+    if (tp.type === OTHER && !label) { App.toast("Escreva o nome da atividade"); return; }
+    const old = App.state.days[tp.date];
+    App.state.days[tp.date] = { type: tp.type, label, note: old ? old.note : "" };
     try { navigator.vibrate && navigator.vibrate(18); } catch (e) {}
-    save(); App.render();
+    save(); App.closeSheet(); App.render(); App.toast("Treino marcado como feito");
   };
-  A.open = (el) => { const d = el.dataset.date; if (App.canEdit(d)) App.openSheet(() => daySheet(d)); };
   A.close = () => App.closeSheet();
   A.cal = (el) => { cal.m = Math.min(11, Math.max(0, cal.m + Number(el.dataset.dir))); App.render(); };
   A.goal = (el) => { App.state.goal = T.clampGoal(App.state.goal + Number(el.dataset.dir)); save(); App.render(); };

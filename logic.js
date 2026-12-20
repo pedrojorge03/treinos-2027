@@ -110,8 +110,9 @@
       if (!m || typeof m !== "object") continue;
       const title = str(m.title, 60).trim();
       if (!title) continue;
-      let key = slug(title), n = 2;
-      while (used.has(key)) key = slug(title) + "-" + n++;
+      const wanted = typeof m.key === "string" && /^[a-z0-9-]{1,60}$/.test(m.key) ? m.key : slug(title);
+      let key = wanted, n = 2;
+      while (used.has(key)) key = wanted + "-" + n++;
       used.add(key);
       const options = (Array.isArray(m.options) ? m.options.slice(0, 8) : []).map((o) => ({
         label: str(o && o.label, 30),
@@ -140,8 +141,9 @@
         if (!e || typeof e !== "object") continue;
         const status = MEAL_STATUS.includes(e.status) ? e.status : null;
         const text = str(e.text, 500), option = str(e.option, 30) || null;
-        if (!status && !text && !option) continue;
-        day[slug(key)] = { title: str(e.title, 60) || key, option, status, text };
+        const kcal = typeof e.kcal === "number" && Number.isFinite(e.kcal) && e.kcal >= 0 && e.kcal <= 20000 ? Math.round(e.kcal) : null;
+        if (!status && !text && !option && kcal === null) continue;
+        day[slug(key)] = { title: str(e.title, 60) || key, option, status, text, kcal };
       }
       if (Object.keys(day).length) out[date] = day;
     }
@@ -164,6 +166,17 @@
     }
     return out;
   }
+  function normalizeFoods(list) {
+    const out = [], seen = new Set();
+    for (const f of Array.isArray(list) ? list.slice(0, 300) : []) {
+      const name = str(f && f.name, 60).replace(/\s+/g, " ").trim();
+      const kcal100 = num(f && f.kcal100, 0, 1000);
+      if (!name || kcal100 === null || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      out.push({ id: str(f.id, 40) || "f" + out.length, name, kcal100, unitG: num(f.unitG, 1, 5000) });
+    }
+    return out;
+  }
   function normalizeCardio(list) {
     const out = [], seen = new Set();
     for (const c of Array.isArray(list) ? list.slice(0, 3000) : []) {
@@ -171,7 +184,7 @@
       const id = str(c.id, 40) || "c" + out.length + c.date;
       if (seen.has(id)) continue;
       seen.add(id);
-      out.push({ id, date: c.date, kind: c.kind, minutes: num(c.minutes, 1, 1440), km: num(c.km, 0, 1000), note: str(c.note, 300) });
+      out.push({ id, date: c.date, kind: c.kind, name: c.kind === "Outro" ? str(c.name, 40).trim() : "", minutes: num(c.minutes, 1, 1440), km: num(c.km, 0, 1000), note: str(c.note, 300) });
     }
     out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     return out;
@@ -179,7 +192,7 @@
 
   // Aceita dados de fora (backup importado, localStorage) e devolve algo seguro.
   function normalizeState(raw) {
-    const out = { goal: DEFAULT_GOAL, days: {}, workouts: [], active: null, customExercises: [], restSec: 90, meals: {}, diet: null, routineNames: {}, cardio: [] };
+    const out = { goal: DEFAULT_GOAL, days: {}, workouts: [], active: null, customExercises: [], restSec: 90, meals: {}, diet: null, routineNames: {}, cardio: [], kcalGoal: null, customFoods: [] };
     if (!raw || typeof raw !== "object") return out;
     out.goal = raw.goal === undefined ? DEFAULT_GOAL : clampGoal(raw.goal);
     const days = raw.days && typeof raw.days === "object" ? raw.days : {};
@@ -188,7 +201,8 @@
       const v = days[k];
       if (!v || typeof v !== "object") continue;
       const type = LEGACY_TYPES[v.type] || v.type;
-      out.days[k] = { type: TYPES.includes(type) ? type : "Outro", note: typeof v.note === "string" ? v.note.slice(0, 500) : "" };
+      const t = TYPES.includes(type) ? type : "Outro";
+      out.days[k] = { type: t, label: t === "Outro" ? str(v.label, 40).trim() : "", note: typeof v.note === "string" ? v.note.slice(0, 500) : "" };
     }
     const seen = new Set();
     for (const w of Array.isArray(raw.workouts) ? raw.workouts.slice(0, 5000) : []) {
@@ -211,6 +225,8 @@
     out.diet = normalizeDiet(raw.diet);
     out.routineNames = normalizeRoutineNames(raw.routineNames);
     out.cardio = normalizeCardio(raw.cardio);
+    out.customFoods = normalizeFoods(raw.customFoods);
+    out.kcalGoal = num(raw.kcalGoal, 500, 8000);
     return out;
   }
 
@@ -274,7 +290,8 @@
 
     const byType = {};
     for (const k of doneDates) {
-      const t = state.days[k].type;
+      const e = state.days[k];
+      const t = e.type === "Outro" && e.label ? e.label : e.type;
       byType[t] = (byType[t] || 0) + 1;
     }
 
@@ -360,6 +377,8 @@
     for (const w of state.workouts.concat(state.active ? [state.active] : [])) if ((w.routine === key || w.name === old) && w.name === old) { w.name = now; w.routine = key; }
     return { ok: true, name: now };
   }
+  // Nome de uma atividade: "Outro" com nome escrito mostra o nome escrito
+  const activityName = (state, type, custom) => (type === "Outro" && custom ? custom : label(state, type));
   function cardioTotals(state) {
     let minutes = 0, km = 0;
     for (const c of state.cardio) { minutes += c.minutes || 0; km += c.km || 0; }
@@ -444,6 +463,6 @@
   return { PLAN_START, PLAN_END, DEFAULT_GOAL, TYPES, CARDIO_KINDS, GYM_TYPES, NAME_MAX, SCHEDULE, SET_TYPES, MEAL_STATUS, EX_GROUPS, DEFAULT_MEALS,
     parse, fmt, isValidDate, diffDays, addDays, dow, planned, inPlan, clampGoal, slug,
     normalizeState, normalizeDiet, normalizeWorkout, stats, weekFor,
-    setVolume, workoutStats, previousSets, exerciseHistory, lastWorkoutNamed, lastWorkoutFor, label, renameRoutine, cardioTotals, finishWorkout, workoutTotals,
+    setVolume, workoutStats, previousSets, exerciseHistory, lastWorkoutNamed, lastWorkoutFor, label, renameRoutine, cardioTotals, activityName, finishWorkout, workoutTotals,
     mealSlots, mealsSummary, freeMealsInWeek, dietAdherence, dietExpiry };
 });

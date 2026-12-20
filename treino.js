@@ -394,13 +394,14 @@
   /* ---------- Cardio ---------- */
   let cd = null;
   function openCardio(init) {
-    cd = { id: null, date: App.today(), kind: "HYROX", minutes: "", km: "", note: "", ...init };
+    cd = { id: null, date: App.today(), kind: "HYROX", name: "", minutes: "", km: "", note: "", ...init };
     App.openSheet(cardioSheet);
   }
-  A["cd-new"] = (el) => openCardio({ kind: T.CARDIO_KINDS.includes(el.dataset.kind) ? el.dataset.kind : "HYROX" });
+  A["cd-new"] = (el) => openCardio({ kind: T.CARDIO_KINDS.includes(el.dataset.kind) ? el.dataset.kind : "HYROX", name: el.dataset.name || "" });
   function cardioSheet() {
     return `<p class="eyebrow">Cardio</p><h2>${cd.id ? "Editar cardio" : "Registrar cardio"}</h2>
       <div class="chips" role="group" aria-label="Tipo de cardio">${T.CARDIO_KINDS.map((k) => `<button type="button" class="chip" data-act="cd-kind" data-kind="${esc(k)}" aria-pressed="${cd.kind === k}">${esc(k)}</button>`).join("")}</div>
+      ${cd.kind === "Outro" ? `<label class="field"><span>Nome da atividade</span><input type="text" id="cdName" data-input="cd-name" value="${esc(cd.name)}" maxlength="40" placeholder="Ex.: Natação, Jiu-jitsu, Caminhada" autocomplete="off"></label>` : ""}
       <label class="field"><span>Data</span><input type="date" data-change="cd-date" value="${cd.date}" max="${App.today()}" min="2020-01-01"></label>
       <div class="two-col"><label class="field"><span>Duração (min)</span><input type="text" inputmode="numeric" autocomplete="off" data-input="cd-min" value="${esc(cd.minutes)}" placeholder="ex.: 55"></label>
       <label class="field"><span>Distância (km)</span><input type="text" inputmode="decimal" autocomplete="off" data-input="cd-km" value="${esc(cd.km)}" placeholder="opcional"></label></div>
@@ -409,23 +410,26 @@
       ${cd.id ? '<button type="button" class="btn danger" data-act="cd-delete" data-id="' + esc(cd.id) + '">Excluir este cardio</button>' : ""}
       <button type="button" class="link" data-act="close">Cancelar</button>`;
   }
-  A["cd-kind"] = (el) => { cd.kind = el.dataset.kind; App.refreshSheet(); };
+  A["cd-kind"] = (el) => { cd.kind = el.dataset.kind; App.refreshSheet(); const i = $("cdName"); if (i) i.focus(); };
+  App.inputs["cd-name"] = (el) => { cd.name = el.value.slice(0, 40); };
   App.changes["cd-date"] = (el) => { if (T.isValidDate(el.value) && el.value <= App.today()) cd.date = el.value; };
   App.inputs["cd-min"] = (el) => { cd.minutes = el.value; };
   App.inputs["cd-km"] = (el) => { cd.km = el.value; };
   App.inputs["cd-note"] = (el) => { cd.note = el.value; };
   A["cd-save"] = () => {
     if (!T.isValidDate(cd.date) || cd.date > App.today()) { App.toast("Escolha uma data válida"); return; }
+    if (cd.kind === "Outro" && !cd.name.trim()) { App.toast("Escreva o nome da atividade"); return; }
     const m = parseNum(cd.minutes, 1440), k = parseNum(cd.km, 1000);
-    const entry = { id: cd.id || "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), date: cd.date, kind: cd.kind,
+    const entry = { id: cd.id || "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), date: cd.date, kind: cd.kind, name: cd.kind === "Outro" ? cd.name.trim().slice(0, 40) : "",
       minutes: m ? Math.round(m) : null, km: k || null, note: String(cd.note || "").slice(0, 300) };
     const st = App.state, i = st.cardio.findIndex((c) => c.id === entry.id);
     if (i >= 0) st.cardio[i] = entry; else st.cardio.push(entry);
     st.cardio.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
-    const checked = i < 0 && App.autoCheckin(entry.date, entry.kind);
+    const checked = i < 0 && App.autoCheckin(entry.date, entry.kind, entry.name);
     App.save(); App.closeSheet(); App.render();
     App.toast(checked ? "Cardio registrado e dia marcado como treino feito" : "Cardio salvo");
   };
+  const cardioName = (c) => (c.kind === "Outro" && c.name ? c.name : c.kind);
   function cardioText(c) { return [c.minutes ? c.minutes + " min" : "", c.km ? fmtKg(c.km) + " km" : ""].filter(Boolean).join(" · "); }
   A["cd-detail"] = (el) => {
     const id = el.dataset.id;
@@ -433,7 +437,7 @@
     App.openSheet(() => {
       const c = App.state.cardio.find((x) => x.id === id);
       if (!c) return "";
-      return `<p class="eyebrow">${esc(App.longDate(c.date))}</p><h2>Cardio · ${esc(c.kind)}</h2>
+      return `<p class="eyebrow">${esc(App.longDate(c.date))}</p><h2>Cardio · ${esc(cardioName(c))}</h2>
         <div class="tiles two"><div class="tile"><b>${c.minutes ? c.minutes + " min" : "—"}</b><span>duração</span></div><div class="tile"><b>${c.km ? fmtKg(c.km) + " km" : "—"}</b><span>distância</span></div></div>
         ${c.note ? `<p style="margin-top:14px">${esc(c.note)}</p>` : ""}
         <button type="button" class="btn secondary" data-act="cd-edit" data-id="${esc(c.id)}">Editar</button>
@@ -443,7 +447,7 @@
   };
   A["cd-edit"] = (el) => {
     const c = App.state.cardio.find((x) => x.id === el.dataset.id);
-    if (c) openCardio({ id: c.id, date: c.date, kind: c.kind, minutes: c.minutes === null ? "" : String(c.minutes), km: c.km === null ? "" : fmtKg(c.km), note: c.note });
+    if (c) openCardio({ id: c.id, date: c.date, kind: c.kind, name: c.name || "", minutes: c.minutes === null ? "" : String(c.minutes), km: c.km === null ? "" : fmtKg(c.km), note: c.note });
   };
   A["cd-delete"] = (el) => {
     if (!confirm("Excluir este cardio do histórico? O check-in do dia não é alterado.")) return;
@@ -472,7 +476,7 @@
     };
     const histRow = (it) => {
       if (it.kind === "cd") { const c = it.c; return `<button type="button" class="hist" data-act="cd-detail" data-id="${esc(c.id)}">
-        <span><b>${esc(c.kind)} <em class="tag">cardio</em></b><i>${esc(App.longDate(c.date))}</i></span><span class="hist-s">${esc(cardioText(c) || "sem detalhes")}</span></button>`; }
+        <span><b>${esc(cardioName(c))} <em class="tag">cardio</em></b><i>${esc(App.longDate(c.date))}</i></span><span class="hist-s">${esc(cardioText(c) || "sem detalhes")}</span></button>`; }
       const w = it.w, s = T.workoutStats(w);
       return `<button type="button" class="hist" data-act="wk-detail" data-id="${esc(w.id)}">
         <span><b>${esc(w.name)}</b><i>${esc(App.longDate(w.date))}</i></span><span class="hist-s">${s.durationSec ? App.fmtDur(s.durationSec) + " · " : ""}${fmtKg(s.volume)} kg · ${s.sets} séries</span></button>`;
