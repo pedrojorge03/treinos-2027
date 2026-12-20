@@ -121,6 +121,10 @@
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2600);
   };
 
+  /* ---------- Nomes editáveis dos treinos ---------- */
+  App.label = (type) => T.label(App.state, type);
+  App.planName = (date) => { const p = T.planned(date); return p.gym ? "Academia · " + App.label(p.type) : p.name; };
+
   /* ---------- Atalhos de dados ---------- */
   App.canEdit = (date) => T.inPlan(date) && date <= App.today();
   function toggleDay(date) {
@@ -134,17 +138,17 @@
     save(); App.render();
   }
   // Marca o dia como treinado (usado quando um treino é finalizado). Só dentro do plano.
-  App.autoCheckin = (date, name) => {
+  App.autoCheckin = (date, hint) => {
     const st = App.state;
     if (!App.canEdit(date) || st.days[date]) return false;
-    st.days[date] = { type: T.TYPES.includes(name) ? name : T.planned(date).type, note: "" };
+    st.days[date] = { type: T.TYPES.includes(hint) ? hint : T.planned(date).type, note: "" };
     return true;
   };
 
   /* ---------- Telas: Hoje ---------- */
   function chips(date, selected) {
     return `<div class="chips" role="group" aria-label="Tipo de treino">${T.TYPES.map((t) =>
-      `<button type="button" class="chip" data-act="type" data-date="${date}" data-type="${esc(t)}" aria-pressed="${t === selected}">${esc(t)}</button>`).join("")}</div>`;
+      `<button type="button" class="chip" data-act="type" data-date="${date}" data-type="${esc(t)}" aria-pressed="${t === selected}">${esc(App.label(t))}</button>`).join("")}</div>`;
   }
   App.chips = chips;
 
@@ -156,7 +160,7 @@
       const n = S.daysToStart;
       return `<section class="card"><p class="label">O plano começa em</p>
         <p class="big">${n} <small>${n === 1 ? "dia" : "dias"}</small></p>
-        <p class="muted" style="margin-top:8px">${longDate(T.PLAN_START)} de 2027 · ${esc(T.planned(T.PLAN_START).name)}</p>
+        <p class="muted" style="margin-top:8px">${longDate(T.PLAN_START)} de 2027 · ${esc(App.planName(T.PLAN_START))}</p>
         ${App.isTest() ? "" : `<button type="button" class="btn secondary" data-act="test-on">Testar o site agora (modo teste)</button>
         <p class="muted small" style="margin-top:8px">O modo teste simula o plano já em andamento, com dados separados dos reais.</p>`}</section>`;
     }
@@ -165,17 +169,25 @@
         <p class="big">${S.done} <small>de ${S.targetTotal} treinos</small></p>
         <p class="muted" style="margin-top:8px">Média final de ${num1(S.avg)} treinos por semana.</p></section>`;
     }
-    const e = st.days[t], ws = workoutOf(t);
-    const logged = ws.length
-      ? `<button type="button" class="logged" data-act="wk-detail" data-id="${esc(ws[ws.length - 1].id)}">${CHECK}<span>Treino registrado · ${T.workoutStats(ws[ws.length - 1]).sets} séries</span><i>ver</i></button>` : "";
+    const e = st.days[t], ws = workoutOf(t), cs = st.cardio.filter((c) => c.date === t);
+    const lw = ws[ws.length - 1], lc = cs[cs.length - 1];
+    const logged = (lw ? `<button type="button" class="logged" data-act="wk-detail" data-id="${esc(lw.id)}">${CHECK}<span>Treino registrado · ${T.workoutStats(lw).sets} séries</span><i>ver</i></button>` : "")
+      + (lc ? `<button type="button" class="logged" data-act="cd-detail" data-id="${esc(lc.id)}">${CHECK}<span>Cardio registrado · ${esc(lc.kind)}${lc.minutes ? " · " + lc.minutes + " min" : ""}</span><i>ver</i></button>` : "");
+    let action;
+    if (e) {
+      action = `<div class="done-state">${CHECK} Treino feito · ${esc(App.label(e.type))}</div>${chips(t, e.type)}
+        ${T.CARDIO_KINDS.includes(e.type) && !lc ? `<button type="button" class="btn secondary" data-act="cd-new" data-kind="${esc(e.type)}">Registrar detalhes do cardio (tempo, distância)</button>` : ""}
+        <button type="button" class="link" data-act="toggle" data-date="${t}">Desfazer</button>`;
+    } else if (!p.gym) {
+      action = `<p class="label" style="margin:18px 0 8px">Confirme o que você fez hoje</p>
+        <div class="quick">${T.CARDIO_KINDS.map((k) => `<button type="button" data-act="quick-cardio" data-kind="${esc(k)}">${CHECK}<span>${esc(k)}</span></button>`).join("")}</div>`;
+    } else {
+      action = `<button type="button" class="btn primary" data-act="toggle" data-date="${t}">${CHECK} Marcar treino de hoje</button>`;
+    }
     return `<section class="card"><p class="label">Treino planejado</p>
-      <h2>${esc(p.name)}</h2><p class="muted small" style="margin-top:2px">${esc(p.time)}</p>
-      ${logged}
-      ${e
-        ? `<div class="done-state">${CHECK} Treino feito</div>${chips(t, e.type)}
-           <button type="button" class="link" data-act="toggle" data-date="${t}">Desfazer</button>`
-        : `<button type="button" class="btn primary" data-act="toggle" data-date="${t}">${CHECK} Marcar treino de hoje</button>`}
-      ${!st.active ? `<button type="button" class="btn secondary" data-act="wk-start" data-name="${esc(p.gym ? p.type : "")}">Iniciar treino com registro de séries</button>` : ""}
+      <h2>${esc(App.planName(t))}</h2><p class="muted small" style="margin-top:2px">${esc(p.time)}</p>
+      ${logged}${action}
+      ${p.gym && !st.active ? `<button type="button" class="btn secondary" data-act="wk-start" data-key="${esc(p.type)}">Iniciar treino com registro de séries</button>` : ""}
       </section>`;
   }
 
@@ -289,7 +301,7 @@
     const maxType = typeEntries.length ? typeEntries[0][1] : 1;
     const needTxt = !S.started || S.ended ? "—" : num1(S.needPerWeek);
     const projCls = S.projection === null ? "" : S.projection >= S.targetTotal ? "pos" : "neg";
-    const W = T.workoutTotals(App.state);
+    const W = T.workoutTotals(App.state), C = T.cardioTotals(App.state);
     const monthRows = S.months.map((m) => {
       if (!m) return "";
       const p = m.target ? Math.min(100, (m.count / m.target) * 100) : 0;
@@ -306,7 +318,10 @@
       <section class="card"><p class="label">Treinos com séries registradas</p>
         <div class="tiles"><div class="tile"><b>${W.count}</b><span>treinos</span></div>
         <div class="tile"><b>${W.volume >= 10000 ? num1(W.volume / 1000) + " t" : num0(W.volume) + " kg"}</b><span>volume total</span></div>
-        <div class="tile"><b>${W.sets}</b><span>séries</span></div></div></section>
+        <div class="tile"><b>${W.sets}</b><span>séries</span></div></div>
+        <div class="tiles"><div class="tile"><b>${C.count}</b><span>cardios registrados</span></div>
+        <div class="tile"><b>${num0(C.minutes)} min</b><span>de cardio</span></div>
+        <div class="tile"><b>${num1(C.km)} km</b><span>percorridos</span></div></div></section>
       <section class="card"><p class="label">Semanas</p>
         <div class="tiles two" style="margin-top:0">
           <div class="tile"><b>${S.hitWeeks}</b><span>semanas com meta batida</span></div>
@@ -317,7 +332,7 @@
       </section>
       <section class="card"><p class="label">Por mês</p>${monthRows}</section>
       <section class="card"><p class="label">Por tipo de treino</p>${typeEntries.length
-        ? typeEntries.map(([t, n]) => `<div class="mrow"><span style="text-transform:none">${esc(t)}</span><div class="bar"><i style="width:${(n / maxType) * 100}%"></i></div><b>${n}</b></div>`).join("")
+        ? typeEntries.map(([t, n]) => `<div class="mrow"><span style="text-transform:none">${esc(App.label(t))}</span><div class="bar"><i style="width:${(n / maxType) * 100}%"></i></div><b>${n}</b></div>`).join("")
         : '<p class="muted small">Registre treinos para ver a divisão por tipo.</p>'}</section>`;
   }
 
@@ -361,7 +376,7 @@
   /* ---------- Janela de um dia (check-in manual) ---------- */
   function daySheet(date) {
     const e = App.state.days[date], p = T.planned(date);
-    return `<p class="eyebrow">${esc(longDate(date))}</p><h2>${esc(p.name)}</h2><p class="muted small" style="margin-top:2px">${esc(p.time)}</p>
+    return `<p class="eyebrow">${esc(longDate(date))}</p><h2>${esc(App.planName(date))}</h2><p class="muted small" style="margin-top:2px">${esc(p.time)}</p>
       ${e
         ? `<div class="done-state">${CHECK} Treino feito</div>${chips(date, e.type)}
            <textarea data-input="day-note" data-date="${date}" maxlength="500" placeholder="Anotação (opcional)" aria-label="Anotação do treino">${esc(e.note)}</textarea>
@@ -423,6 +438,13 @@
     const e = App.state.days[el.dataset.date];
     if (e && T.TYPES.includes(el.dataset.type)) { e.type = el.dataset.type; save(); App.render(); }
   };
+  A["quick-cardio"] = (el) => {
+    const t = App.today();
+    if (!App.canEdit(t) || !T.CARDIO_KINDS.includes(el.dataset.kind)) return;
+    App.state.days[t] = { type: el.dataset.kind, note: "" };
+    try { navigator.vibrate && navigator.vibrate(18); } catch (e) {}
+    save(); App.render();
+  };
   A.open = (el) => { const d = el.dataset.date; if (App.canEdit(d)) App.openSheet(() => daySheet(d)); };
   A.close = () => App.closeSheet();
   A.cal = (el) => { cal.m = Math.min(11, Math.max(0, cal.m + Number(el.dataset.dir))); App.render(); };
@@ -448,7 +470,7 @@
   A.reset = () => {
     const msg = App.isTest() ? "Apagar todos os dados de teste?" : "Apagar TODOS os treinos, refeições e o plano alimentar? Isso não pode ser desfeito.";
     if (!confirm(msg)) return;
-    App.state = T.normalizeState({ goal: App.state.goal, restSec: App.state.restSec, customExercises: App.state.customExercises });
+    App.state = T.normalizeState({ goal: App.state.goal, restSec: App.state.restSec, customExercises: App.state.customExercises, routineNames: App.state.routineNames });
     App.pdfStore.del(); save(); App.render();
   };
 

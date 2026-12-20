@@ -9,7 +9,8 @@
   const PLAN_END = "2027-12-20"; // segunda-feira
   const DEFAULT_GOAL = 5; // treinos por semana
 
-  const TYPES = ["Peito, tríceps e ombro", "Costas e bíceps", "Perna completo", "Peito, ombro e bíceps", "HYROX", "Futebol", "Outro"];
+  const TYPES = ["Peito, tríceps e ombro", "Costas e bíceps", "Perna completo", "Peito, ombro e bíceps", "HYROX", "Futebol", "Corrida", "Bicicleta", "Outro"];
+  const CARDIO_KINDS = ["HYROX", "Futebol", "Corrida", "Bicicleta", "Outro"]; // também são tipos de check-in
   // Nomes antigos (versão anterior) que continuam sendo aceitos em backups e dados salvos
   const LEGACY_TYPES = { "Superiores A": "Peito, tríceps e ombro", "Superiores B": "Costas e bíceps", "Superiores C": "Peito, ombro e bíceps" };
 
@@ -24,6 +25,7 @@
     { name: "Cardio · HYROX", type: "HYROX", time: "10h · Riven Fitness ou Bodytech", gym: false },
   ];
 
+  const GYM_TYPES = [...new Set(SCHEDULE.filter((x) => x.gym).map((x) => x.type))]; // os 4 treinos de academia (nome editável)
   const SET_TYPES = ["n", "w", "f", "d"]; // normal, aquecimento, falha, drop
   const MEAL_STATUS = ["sim", "parcial", "nao", "livre"];
   const EX_GROUPS = ["Peito", "Costas", "Ombro", "Bíceps", "Tríceps", "Perna", "Core", "Outro"];
@@ -92,7 +94,7 @@
     const ended = w.endedAt === null || w.endedAt === undefined ? null : Number(w.endedAt);
     return {
       id: str(w.id, 40) || "w" + Math.abs(Math.round(utc(w.date) / 1000)),
-      date: w.date, name: str(w.name, 60).trim() || "Treino",
+      date: w.date, name: str(w.name, 60).trim() || "Treino", routine: GYM_TYPES.includes(w.routine) ? w.routine : "",
       startedAt: Number.isFinite(started) ? started : 0,
       endedAt: Number.isFinite(ended) ? ended : null,
       exercises: normalizeExercises(w.exercises),
@@ -146,9 +148,38 @@
     return out;
   }
 
+  const NAME_MAX = 40;
+  // Nome já usado por outro treino da academia, por um tipo de cardio ou por qualquer tipo fixo?
+  function nameTaken(names, key, name) {
+    const low = name.toLowerCase();
+    if (TYPES.some((t) => !GYM_TYPES.includes(t) && t.toLowerCase() === low)) return true;
+    return GYM_TYPES.some((g) => g !== key && (names[g] || g).toLowerCase() === low);
+  }
+  function normalizeRoutineNames(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const key of GYM_TYPES) {
+      const v = typeof raw[key] === "string" ? raw[key].replace(/\s+/g, " ").trim().slice(0, NAME_MAX) : "";
+      if (v && v !== key && !nameTaken(out, key, v)) out[key] = v;
+    }
+    return out;
+  }
+  function normalizeCardio(list) {
+    const out = [], seen = new Set();
+    for (const c of Array.isArray(list) ? list.slice(0, 3000) : []) {
+      if (!c || typeof c !== "object" || !isValidDate(c.date) || !CARDIO_KINDS.includes(c.kind)) continue;
+      const id = str(c.id, 40) || "c" + out.length + c.date;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, date: c.date, kind: c.kind, minutes: num(c.minutes, 1, 1440), km: num(c.km, 0, 1000), note: str(c.note, 300) });
+    }
+    out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return out;
+  }
+
   // Aceita dados de fora (backup importado, localStorage) e devolve algo seguro.
   function normalizeState(raw) {
-    const out = { goal: DEFAULT_GOAL, days: {}, workouts: [], active: null, customExercises: [], restSec: 90, meals: {}, diet: null };
+    const out = { goal: DEFAULT_GOAL, days: {}, workouts: [], active: null, customExercises: [], restSec: 90, meals: {}, diet: null, routineNames: {}, cardio: [] };
     if (!raw || typeof raw !== "object") return out;
     out.goal = raw.goal === undefined ? DEFAULT_GOAL : clampGoal(raw.goal);
     const days = raw.days && typeof raw.days === "object" ? raw.days : {};
@@ -178,6 +209,8 @@
     out.restSec = raw.restSec === undefined ? 90 : Math.min(600, Math.max(15, Math.round(Number(raw.restSec)) || 90));
     out.meals = normalizeMeals(raw.meals);
     out.diet = normalizeDiet(raw.diet);
+    out.routineNames = normalizeRoutineNames(raw.routineNames);
+    out.cardio = normalizeCardio(raw.cardio);
     return out;
   }
 
@@ -304,6 +337,35 @@
   }
   const lastWorkoutNamed = (state, name) => state.workouts.slice().sort(byRecency).find((w) => w.name === name) || null;
 
+  // Nome que aparece na tela para um dos 4 treinos da academia (ou o próprio texto, para os outros tipos)
+  const label = (state, type) => (state.routineNames && state.routineNames[type]) || type;
+  // Último treino daquele treino da academia, mesmo que o nome tenha sido trocado depois
+  function lastWorkoutFor(state, key) {
+    const lbl = label(state, key);
+    return state.workouts.slice().sort(byRecency).find((w) => w.routine === key || w.name === lbl || w.name === key) || null;
+  }
+  // Renomeia um treino da academia. Devolve { ok, error }.
+  function renameRoutine(state, key, rawName) {
+    if (!GYM_TYPES.includes(key)) return { ok: false, error: "Treino desconhecido" };
+    const name = String(rawName || "").replace(/\s+/g, " ").trim().slice(0, NAME_MAX);
+    const names = state.routineNames || (state.routineNames = {});
+    const old = label(state, key);
+    if (!name || name === key) delete names[key];
+    else {
+      if (nameTaken(names, key, name)) return { ok: false, error: "Já existe um treino ou tipo com esse nome" };
+      names[key] = name;
+    }
+    const now = label(state, key);
+    // o histórico e o treino em andamento acompanham o novo nome
+    for (const w of state.workouts.concat(state.active ? [state.active] : [])) if ((w.routine === key || w.name === old) && w.name === old) { w.name = now; w.routine = key; }
+    return { ok: true, name: now };
+  }
+  function cardioTotals(state) {
+    let minutes = 0, km = 0;
+    for (const c of state.cardio) { minutes += c.minutes || 0; km += c.km || 0; }
+    return { count: state.cardio.length, minutes, km: Math.round(km * 10) / 10 };
+  }
+
   // Fecha o treino em andamento: descarta séries não concluídas, calcula recordes e devolve o treino pronto
   function finishWorkout(state, active, nowMs) {
     const exercises = active.exercises
@@ -379,9 +441,9 @@
     return addDays(diet.prescribedAt, diet.validDays);
   }
 
-  return { PLAN_START, PLAN_END, DEFAULT_GOAL, TYPES, SCHEDULE, SET_TYPES, MEAL_STATUS, EX_GROUPS, DEFAULT_MEALS,
+  return { PLAN_START, PLAN_END, DEFAULT_GOAL, TYPES, CARDIO_KINDS, GYM_TYPES, NAME_MAX, SCHEDULE, SET_TYPES, MEAL_STATUS, EX_GROUPS, DEFAULT_MEALS,
     parse, fmt, isValidDate, diffDays, addDays, dow, planned, inPlan, clampGoal, slug,
     normalizeState, normalizeDiet, normalizeWorkout, stats, weekFor,
-    setVolume, workoutStats, previousSets, exerciseHistory, lastWorkoutNamed, finishWorkout, workoutTotals,
+    setVolume, workoutStats, previousSets, exerciseHistory, lastWorkoutNamed, lastWorkoutFor, label, renameRoutine, cardioTotals, finishWorkout, workoutTotals,
     mealSlots, mealsSummary, freeMealsInWeek, dietAdherence, dietExpiry };
 });

@@ -21,16 +21,18 @@
   const active = () => App.state.active;
 
   /* ---------- Iniciar / cancelar / finalizar ---------- */
-  function startWorkout(name, template) {
+  function startWorkout(key, template) {
     const st = App.state;
     if (st.active) { App.toast("Já existe um treino em andamento"); App.setWorkoutOpen(true); return; }
-    const base = template || (name ? T.lastWorkoutNamed(st, name) : null);
+    const routine = T.GYM_TYPES.includes(key) ? key : (template && template.routine) || "";
+    const base = template || (routine ? T.lastWorkoutFor(st, routine) : null);
     const exercises = base ? base.exercises.map((e) => ({ id: e.id, name: e.name, note: "", sets: e.sets.map((s) => ({ kg: null, reps: null, type: s.type === "w" ? "w" : "n", done: false })) })) : [];
-    st.active = { id: newId(), date: App.today(), name: name || (template && template.name) || "Treino", startedAt: Date.now(), endedAt: null, exercises };
+    const name = template ? template.name : routine ? App.label(routine) : "Treino";
+    st.active = { id: newId(), date: App.today(), name, routine, startedAt: Date.now(), endedAt: null, exercises };
     App.save();
     App.setWorkoutOpen(true);
   }
-  A["wk-start"] = (el) => startWorkout(el.dataset.name || "");
+  A["wk-start"] = (el) => startWorkout(el.dataset.key || "");
   A["wk-open"] = () => App.setWorkoutOpen(true);
   A["wk-min"] = () => App.setWorkoutOpen(false);
   A["wk-cancel"] = () => {
@@ -51,7 +53,7 @@
     st.workouts.push(res.workout);
     st.workouts.sort((x, y) => (x.date === y.date ? x.startedAt - y.startedAt : x.date < y.date ? -1 : 1));
     st.active = null; rest = null;
-    const checked = App.autoCheckin(res.workout.date, res.workout.name);
+    const checked = App.autoCheckin(res.workout.date, res.workout.routine || res.workout.name);
     App.save();
     App.setWorkoutOpen(false);
     App.openSheet(() => summarySheet(res, checked));
@@ -361,7 +363,7 @@
     const w = App.state.workouts.find((x) => x.id === el.dataset.id);
     if (!w) return;
     if (App.state.active) { App.toast("Já existe um treino em andamento"); return; }
-    App.closeSheet(); startWorkout(w.name, w);
+    App.closeSheet(); startWorkout(w.routine, w);
   };
   A["wk-delete"] = (el) => {
     if (!confirm("Excluir este treino do histórico? O check-in do dia não é alterado.")) return;
@@ -369,35 +371,129 @@
   };
   A["hist-more"] = () => { ui.histLimit += 15; App.render(); };
 
+  /* ---------- Renomear treino ---------- */
+  let rt = null;
+  A["rt-edit"] = (el) => { rt = { key: el.dataset.key, value: App.label(el.dataset.key) }; App.openSheet(rtSheet); const i = document.querySelector('[data-input="rt-name"]'); if (i) { i.focus(); i.select(); } };
+  function rtSheet() {
+    const custom = !!App.state.routineNames[rt.key];
+    return `<p class="eyebrow">Treino da academia</p><h2>Editar nome</h2>
+      <label class="field"><span>Nome do treino</span><input type="text" data-input="rt-name" value="${esc(rt.value)}" maxlength="${T.NAME_MAX}" autocomplete="off" aria-label="Nome do treino"></label>
+      <p class="muted small" style="margin-top:8px">Nome original: ${esc(rt.key)}. O novo nome vale em todo o site, inclusive nos treinos que você já registrou.</p>
+      <button type="button" class="btn primary" data-act="rt-save">Salvar nome</button>
+      ${custom ? '<button type="button" class="btn secondary" data-act="rt-reset">Voltar ao nome original</button>' : ""}
+      <button type="button" class="link" data-act="close">Cancelar</button>`;
+  }
+  App.inputs["rt-name"] = (el) => { rt.value = el.value; };
+  A["rt-save"] = () => {
+    const r = T.renameRoutine(App.state, rt.key, rt.value);
+    if (!r.ok) { App.toast(r.error); return; }
+    App.save(); App.closeSheet(); App.render(); App.toast("Nome atualizado");
+  };
+  A["rt-reset"] = () => { T.renameRoutine(App.state, rt.key, ""); App.save(); App.closeSheet(); App.render(); App.toast("Nome original restaurado"); };
+
+  /* ---------- Cardio ---------- */
+  let cd = null;
+  function openCardio(init) {
+    cd = { id: null, date: App.today(), kind: "HYROX", minutes: "", km: "", note: "", ...init };
+    App.openSheet(cardioSheet);
+  }
+  A["cd-new"] = (el) => openCardio({ kind: T.CARDIO_KINDS.includes(el.dataset.kind) ? el.dataset.kind : "HYROX" });
+  function cardioSheet() {
+    return `<p class="eyebrow">Cardio</p><h2>${cd.id ? "Editar cardio" : "Registrar cardio"}</h2>
+      <div class="chips" role="group" aria-label="Tipo de cardio">${T.CARDIO_KINDS.map((k) => `<button type="button" class="chip" data-act="cd-kind" data-kind="${esc(k)}" aria-pressed="${cd.kind === k}">${esc(k)}</button>`).join("")}</div>
+      <label class="field"><span>Data</span><input type="date" data-change="cd-date" value="${cd.date}" max="${App.today()}" min="2020-01-01"></label>
+      <div class="two-col"><label class="field"><span>Duração (min)</span><input type="text" inputmode="numeric" autocomplete="off" data-input="cd-min" value="${esc(cd.minutes)}" placeholder="ex.: 55"></label>
+      <label class="field"><span>Distância (km)</span><input type="text" inputmode="decimal" autocomplete="off" data-input="cd-km" value="${esc(cd.km)}" placeholder="opcional"></label></div>
+      <label class="field"><span>Anotação</span><textarea class="meal-text" data-input="cd-note" maxlength="300" rows="2" placeholder="Como foi? (opcional)">${esc(cd.note)}</textarea></label>
+      <button type="button" class="btn primary" data-act="cd-save">Salvar cardio</button>
+      ${cd.id ? '<button type="button" class="btn danger" data-act="cd-delete" data-id="' + esc(cd.id) + '">Excluir este cardio</button>' : ""}
+      <button type="button" class="link" data-act="close">Cancelar</button>`;
+  }
+  A["cd-kind"] = (el) => { cd.kind = el.dataset.kind; App.refreshSheet(); };
+  App.changes["cd-date"] = (el) => { if (T.isValidDate(el.value) && el.value <= App.today()) cd.date = el.value; };
+  App.inputs["cd-min"] = (el) => { cd.minutes = el.value; };
+  App.inputs["cd-km"] = (el) => { cd.km = el.value; };
+  App.inputs["cd-note"] = (el) => { cd.note = el.value; };
+  A["cd-save"] = () => {
+    if (!T.isValidDate(cd.date) || cd.date > App.today()) { App.toast("Escolha uma data válida"); return; }
+    const m = parseNum(cd.minutes, 1440), k = parseNum(cd.km, 1000);
+    const entry = { id: cd.id || "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), date: cd.date, kind: cd.kind,
+      minutes: m ? Math.round(m) : null, km: k || null, note: String(cd.note || "").slice(0, 300) };
+    const st = App.state, i = st.cardio.findIndex((c) => c.id === entry.id);
+    if (i >= 0) st.cardio[i] = entry; else st.cardio.push(entry);
+    st.cardio.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
+    const checked = i < 0 && App.autoCheckin(entry.date, entry.kind);
+    App.save(); App.closeSheet(); App.render();
+    App.toast(checked ? "Cardio registrado e dia marcado como treino feito" : "Cardio salvo");
+  };
+  function cardioText(c) { return [c.minutes ? c.minutes + " min" : "", c.km ? fmtKg(c.km) + " km" : ""].filter(Boolean).join(" · "); }
+  A["cd-detail"] = (el) => {
+    const id = el.dataset.id;
+    if (!App.state.cardio.some((c) => c.id === id)) return;
+    App.openSheet(() => {
+      const c = App.state.cardio.find((x) => x.id === id);
+      if (!c) return "";
+      return `<p class="eyebrow">${esc(App.longDate(c.date))}</p><h2>Cardio · ${esc(c.kind)}</h2>
+        <div class="tiles two"><div class="tile"><b>${c.minutes ? c.minutes + " min" : "—"}</b><span>duração</span></div><div class="tile"><b>${c.km ? fmtKg(c.km) + " km" : "—"}</b><span>distância</span></div></div>
+        ${c.note ? `<p style="margin-top:14px">${esc(c.note)}</p>` : ""}
+        <button type="button" class="btn secondary" data-act="cd-edit" data-id="${esc(c.id)}">Editar</button>
+        <button type="button" class="btn danger" data-act="cd-delete" data-id="${esc(c.id)}">Excluir</button>
+        <button type="button" class="link" data-act="close">Fechar</button>`;
+    });
+  };
+  A["cd-edit"] = (el) => {
+    const c = App.state.cardio.find((x) => x.id === el.dataset.id);
+    if (c) openCardio({ id: c.id, date: c.date, kind: c.kind, minutes: c.minutes === null ? "" : String(c.minutes), km: c.km === null ? "" : fmtKg(c.km), note: c.note });
+  };
+  A["cd-delete"] = (el) => {
+    if (!confirm("Excluir este cardio do histórico? O check-in do dia não é alterado.")) return;
+    App.state.cardio = App.state.cardio.filter((c) => c.id !== el.dataset.id);
+    App.save(); App.closeSheet(); App.render();
+  };
+
   /* ---------- Aba Treino ---------- */
+  const PENCIL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>';
   function homeView() {
     const st = App.state, t = App.today(), a = st.active;
-    const ws = st.workouts.slice().sort((x, y) => (x.date === y.date ? y.startedAt - x.startedAt : x.date < y.date ? 1 : -1));
     const wkStart = T.addDays(t, -T.dow(t)), wkEnd = T.addDays(wkStart, 6);
-    const week = ws.filter((w) => w.date >= wkStart && w.date <= wkEnd);
+    const inWeek = (x) => x.date >= wkStart && x.date <= wkEnd;
+    const week = st.workouts.filter(inWeek), weekCardio = st.cardio.filter(inWeek);
     const wt = week.reduce((acc, w) => { const s = T.workoutStats(w); acc.v += s.volume; acc.s += s.sets; return acc; }, { v: 0, s: 0 });
     const planned = T.planned(t);
-    const gymTypes = [...new Set(T.SCHEDULE.filter((x) => x.gym).map((x) => x.type))];
+    const items = st.workouts.map((w) => ({ kind: "wk", date: w.date, order: w.startedAt, w }))
+      .concat(st.cardio.map((c, i) => ({ kind: "cd", date: c.date, order: i, c })))
+      .sort((x, y) => (x.date === y.date ? y.order - x.order : x.date < y.date ? 1 : -1));
     const routine = (type) => {
-      const last = T.lastWorkoutNamed(st, type);
+      const last = T.lastWorkoutFor(st, type);
       const isToday = planned.gym && planned.type === type;
-      return `<button type="button" class="routine${isToday ? " today" : ""}" data-act="wk-start" data-name="${esc(type)}">
-        <span><b>${esc(type)}${isToday ? ' <em>hoje</em>' : ""}</b><i>${last ? `último: ${App.shortDate(last.date)} · ${last.exercises.length} ${last.exercises.length === 1 ? "exercício" : "exercícios"}` : "ainda não registrado"}</i></span><u>Iniciar</u></button>`;
+      return `<div class="routine-row"><button type="button" class="routine${isToday ? " today" : ""}" data-act="wk-start" data-key="${esc(type)}">
+        <span><b>${esc(App.label(type))}${isToday ? " <em>hoje</em>" : ""}</b><i>${last ? `último: ${App.shortDate(last.date)} · ${last.exercises.length} ${last.exercises.length === 1 ? "exercício" : "exercícios"}` : "ainda não registrado"}</i></span><u>Iniciar</u></button>
+        <button type="button" class="icon-btn" data-act="rt-edit" data-key="${esc(type)}" aria-label="Editar nome de ${esc(App.label(type))}">${PENCIL}</button></div>`;
     };
-    return `<header class="top"><p class="eyebrow">Séries, cargas e repetições</p><h1>Treino</h1></header>
+    const histRow = (it) => {
+      if (it.kind === "cd") { const c = it.c; return `<button type="button" class="hist" data-act="cd-detail" data-id="${esc(c.id)}">
+        <span><b>${esc(c.kind)} <em class="tag">cardio</em></b><i>${esc(App.longDate(c.date))}</i></span><span class="hist-s">${esc(cardioText(c) || "sem detalhes")}</span></button>`; }
+      const w = it.w, s = T.workoutStats(w);
+      return `<button type="button" class="hist" data-act="wk-detail" data-id="${esc(w.id)}">
+        <span><b>${esc(w.name)}</b><i>${esc(App.longDate(w.date))}</i></span><span class="hist-s">${s.durationSec ? App.fmtDur(s.durationSec) + " · " : ""}${fmtKg(s.volume)} kg · ${s.sets} séries</span></button>`;
+    };
+    return `<header class="top"><p class="eyebrow">Séries, cargas e cardio</p><h1>Treino</h1></header>
       ${a ? `<section class="card live"><p class="label">Treino em andamento</p><div class="row"><div><h2>${esc(a.name)}</h2><p class="muted small"><span class="wk-time">${App.clock(Math.floor((Date.now() - a.startedAt) / 1000))}</span> · ${a.exercises.length} ${a.exercises.length === 1 ? "exercício" : "exercícios"}</p></div>
         <button type="button" class="btn-sm primary" data-act="wk-open">Continuar</button></div></section>` : `<section class="card"><p class="label">Iniciar treino</p>
-        <button type="button" class="btn primary" style="margin-top:0" data-act="wk-start" data-name="">+ Treino vazio</button>
-        <p class="label" style="margin-top:20px">Meus treinos</p><div class="routines">${gymTypes.map(routine).join("")}</div>
-        <p class="muted small" style="margin-top:10px">Ao iniciar, os exercícios da última vez já vêm preenchidos, com as cargas anteriores como referência.</p></section>`}
+        <button type="button" class="btn primary" style="margin-top:0" data-act="wk-start" data-key="">+ Treino vazio</button>
+        <p class="label" style="margin-top:20px">Meus treinos</p><div class="routines">${T.GYM_TYPES.map(routine).join("")}</div>
+        <p class="muted small" style="margin-top:10px">Toque no lápis para mudar o nome de um treino. Ao iniciar, os exercícios da última vez já vêm preenchidos, com as cargas anteriores como referência.</p></section>`}
+      <section class="card"><p class="label">Cardio</p>
+        <div class="quick">${T.CARDIO_KINDS.map((k) => `<button type="button" data-act="cd-new" data-kind="${esc(k)}"><span>${esc(k)}</span></button>`).join("")}</div>
+        <p class="muted small" style="margin-top:10px">Registre HYROX, futebol, corrida ou bicicleta com tempo e distância. O dia conta como treino feito.</p></section>
       <section class="card"><p class="label">Esta semana</p><div class="tiles">
-        <div class="tile"><b>${week.length}</b><span>${week.length === 1 ? "treino registrado" : "treinos registrados"}</span></div>
-        <div class="tile"><b>${fmtKg(wt.v)}</b><span>kg de volume</span></div><div class="tile"><b>${wt.s}</b><span>séries</span></div></div></section>
+        <div class="tile"><b>${week.length}</b><span>${week.length === 1 ? "treino de academia" : "treinos de academia"}</span></div>
+        <div class="tile"><b>${weekCardio.length}</b><span>${weekCardio.length === 1 ? "cardio" : "cardios"}</span></div>
+        <div class="tile"><b>${fmtKg(wt.v)}</b><span>kg de volume</span></div></div></section>
       <section class="card"><div class="row"><p class="label" style="margin:0">Histórico</p><button type="button" class="link-inline" data-act="tr-lib">Exercícios ›</button></div>
-        ${ws.length ? ws.slice(0, ui.histLimit).map((w) => { const s = T.workoutStats(w); return `<button type="button" class="hist" data-act="wk-detail" data-id="${esc(w.id)}">
-          <span><b>${esc(w.name)}</b><i>${esc(App.longDate(w.date))}</i></span><span class="hist-s">${s.durationSec ? App.fmtDur(s.durationSec) + " · " : ""}${fmtKg(s.volume)} kg · ${s.sets} séries</span></button>`; }).join("")
-          + (ws.length > ui.histLimit ? '<button type="button" class="link" data-act="hist-more">Mostrar mais</button>' : "")
-          : '<p class="muted small" style="margin-top:10px">Seus treinos finalizados aparecem aqui.</p>'}</section>`;
+        ${items.length ? items.slice(0, ui.histLimit).map(histRow).join("")
+          + (items.length > ui.histLimit ? '<button type="button" class="link" data-act="hist-more">Mostrar mais</button>' : "")
+          : '<p class="muted small" style="margin-top:10px">Seus treinos e cardios aparecem aqui.</p>'}</section>`;
   }
 
   function libView() {

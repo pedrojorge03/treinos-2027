@@ -290,3 +290,17 @@ h2 { font-size: 1.3rem; font-weight: 700; letter-spacing: -.01em; line-height: 1
   .sets-head, .set { grid-template-columns: 34px 1fr 62px 52px 40px; gap: 6px; }
   .chk { width: 40px; }
 }
+
+/* ===== Nomes editáveis e cardio ===== */
+.routine-row { display: flex; align-items: stretch; gap: 8px; }
+.routine-row .routine { flex: 1; min-width: 0; }
+.routine-row .icon-btn { width: 56px; height: auto; min-height: 56px; border-radius: 12px; flex-shrink: 0; }
+.routine-row .icon-btn svg { width: 20px; height: 20px; }
+.quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; margin-top: 10px; }
+.quick button { min-height: 52px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 10px; border-radius: 12px; background: var(--card-2); font-weight: 700; font-size: .95rem; transition: background .15s, transform .1s; }
+.quick button:active { transform: scale(.97); }
+.quick button:hover { background: var(--accent-soft); }
+.quick svg { width: 18px; height: 18px; stroke-width: 3; color: var(--accent); }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tag { font-style: normal; font-size: .66rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px; border-radius: 99px; background: rgba(255, 159, 10, .16); color: #ffb94a; margin-left: 6px; vertical-align: 1px; }
+.done-state { flex-wrap: wrap; text-align: center; padding: 8px 14px; }
