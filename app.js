@@ -219,17 +219,18 @@
       <button type="button" class="btn-sm primary" data-act="wk-open">Continuar</button></div></section>`;
   }
 
-  // Faixa da semana (dom–sáb): cabem 5 dias na tela; arrastar com o dedo mostra sexta e sábado.
-  // As setas (e deslizar além da borda) sempre pulam para uma semana que começa no domingo.
-  const STRIP = 7, VISIBLE = 5;
+  // Faixa da semana: carrossel de dias que rola livremente com o dedo (5 visíveis). Ficam montadas BUF semanas antes e
+  // depois da atual; quando o movimento para, a faixa é recentralizada na semana que está à vista (sem salto).
+  // As setas sempre arrumam a faixa num domingo.
+  const BUF = 5, VISIBLE = 5, CELLS = (2 * BUF + 1) * 7;
   const sundayOf = (date) => T.addDays(date, -T.dow(date));
-  const offFor = (date) => Math.max(0, Math.min(STRIP - VISIBLE, T.dow(date) - (VISIBLE - 1))); // deslocamento que deixa o dia visível
+  const offFor = (date) => Math.max(0, T.dow(date) - (VISIBLE - 1)); // deslocamento (dias) que deixa o dia visível na semana
   const stripStart = () => App.ui.strip || sundayOf(App.today());
-  const stripOff = () => (App.ui.strip ? App.ui.stripOff || 0 : App.ui.stripOff != null ? App.ui.stripOff : offFor(App.today()));
+  const stripOff = () => (App.ui.stripOff != null ? App.ui.stripOff : App.ui.strip ? 0 : offFor(App.today())); // 1º dia visível, em dias a partir do domingo da semana
   App.stripTo = (date) => { App.ui.strip = sundayOf(date); App.ui.stripOff = offFor(date); };
   function weekCard(S, ref) {
     const t = App.today(), st = App.state, goal = S.goal;
-    const start = stripStart(), last = T.addDays(start, STRIP - 1);
+    const start = stripStart(), last = T.addDays(start, 6), first = T.addDays(start, -BUF * 7);
     const W = T.weekFor(st, t, start), hit = W.count >= goal;
     const weekThis = W.days.some((d) => d.today);
     const weekLabel = weekThis ? "esta semana" : `semana de ${shortDate(W.days[0].date)} a ${shortDate(W.days[6].date)}`;
@@ -239,8 +240,8 @@
         <button type="button" class="icon-btn sm" data-act="week-nav" data-dir="-1" aria-label="Semana anterior"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
         <div><b>${shortDate(start)} a ${shortDate(last)}</b><span class="muted small">${weekLabel}: ${W.count}/${goal} treinos</span></div>
         <button type="button" class="icon-btn sm" data-act="week-nav" data-dir="1" aria-label="Próxima semana"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
-      <div class="week">${Array.from({ length: STRIP }, (_, i) => {
-        const date = T.addDays(start, i), dt = T.parse(date), p = T.planned(date), ev = T.eventsOn(st, date).length;
+      <div class="week">${Array.from({ length: CELLS }, (_, i) => {
+        const date = T.addDays(first, i), dt = T.parse(date), p = T.planned(date), ev = T.eventsOn(st, date).length;
         const done = !!st.days[date] && date <= t;
         const cls = ["day", done ? "done" : "", date === t ? "today" : "", date === ref ? "sel" : "", !done && date >= t && !p.rest ? "plan" : "", ev ? "ev" : "", App.holiday(date) ? (App.holiday(date).kind === "feriado" ? "hol" : "hol hol-soft") : ""].filter(Boolean).join(" ");
         return `<button type="button" class="${cls}" data-act="sel-day" data-date="${date}" aria-pressed="${date === ref}"
@@ -285,7 +286,8 @@
   };
   A["sel-day"] = (el) => { App.ui.sel = el.dataset.date === App.today() ? null : el.dataset.date; App.render(); };
   const weekGo = (dir) => {
-    const start = T.addDays(stripStart(), 7 * dir), t = App.today();
+    const left = T.addDays(stripStart(), stripOff()), dw = T.dow(left); // 1º dia visível
+    const start = dir > 0 ? T.addDays(left, 7 - dw) : T.addDays(left, -(dw || 7)), t = App.today(); // domingo seguinte / anterior
     const hasToday = t >= start && t <= T.addDays(start, 6);
     App.ui.strip = start; App.ui.stripOff = hasToday ? offFor(t) : 0;
     App.ui.sel = hasToday ? null : start; // semana com hoje: seleciona hoje; senão, o domingo
@@ -533,7 +535,7 @@
     const fn = App.views[App.ui.tab];
     view.innerHTML = fn ? fn(S) : "";
     const wk = view.querySelector(".week");
-    if (wk) wk.scrollLeft = stripOff() * (wk.scrollWidth / STRIP);
+    if (wk) wk.scrollLeft = (BUF * 7 + stripOff()) * (wk.scrollWidth / CELLS);
     renderTabs(); renderBanner(); renderSheet();
     if (App.renderWorkout) App.renderWorkout();
     document.body.classList.toggle("locked", App.ui.workoutOpen || !!App.ui.sheet);
@@ -737,28 +739,27 @@
 
   App.inputs["day-note"] = (el) => { const e = App.state.days[el.dataset.date]; if (e) { e.note = el.value.slice(0, 500); App.saveSoon(); } };
 
-  // Faixa da semana: lembra o quanto foi arrastada e, ao deslizar além da borda, troca de semana.
+  // Faixa da semana: o iOS cuida do arrastar; aqui só lemos onde ela parou e recentralizamos na semana à vista.
+  let settleTimer = null, touching = false;
+  const settleSoon = (ms) => { clearTimeout(settleTimer); settleTimer = setTimeout(settle, ms); };
+  function settle() {
+    if (touching) return;
+    const wk = view.querySelector(".week");
+    if (!wk || App.ui.tab !== "hoje") return;
+    const L = Math.round(wk.scrollLeft / (wk.scrollWidth / CELLS)) - BUF * 7; // 1º dia visível, a partir do domingo da semana central
+    const w = Math.floor((L + 2) / 7); // semana do dia do meio
+    if (w === 0) { App.ui.stripOff = L; return; }
+    App.ui.strip = T.addDays(stripStart(), 7 * w); App.ui.stripOff = L - 7 * w;
+    App.render();
+  }
   document.addEventListener("scroll", (ev) => {
     const el = ev.target;
-    if (!el || !el.classList || !el.classList.contains("week")) return;
-    App.ui.stripOff = Math.max(0, Math.min(STRIP - VISIBLE, Math.round(el.scrollLeft / (el.scrollWidth / STRIP))));
+    if (el && el.classList && el.classList.contains("week")) settleSoon(160);
   }, true);
-  let swipe = null;
-  document.addEventListener("touchstart", (ev) => {
-    const wk = ev.target.closest && ev.target.closest(".week");
-    if (!wk || ev.touches.length !== 1) { swipe = null; return; }
-    const max = wk.scrollWidth - wk.clientWidth;
-    swipe = { x: ev.touches[0].clientX, y: ev.touches[0].clientY, atStart: wk.scrollLeft <= 2, atEnd: wk.scrollLeft >= max - 2, wk };
-  }, { passive: true });
-  document.addEventListener("touchend", (ev) => {
-    const s0 = swipe; swipe = null;
-    if (!s0 || !ev.changedTouches.length) return;
-    const dx = ev.changedTouches[0].clientX - s0.x, dy = ev.changedTouches[0].clientY - s0.y;
-    if (Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-    const max = s0.wk.scrollWidth - s0.wk.clientWidth;
-    if (dx < 0 && s0.atEnd && s0.wk.scrollLeft >= max - 2) weekGo(1);
-    else if (dx > 0 && s0.atStart && s0.wk.scrollLeft <= 2) weekGo(-1);
-  }, { passive: true });
+  document.addEventListener("touchstart", (ev) => { if (ev.target.closest && ev.target.closest(".week")) { touching = true; clearTimeout(settleTimer); } }, { passive: true });
+  const touchDone = () => { if (touching) { touching = false; settleSoon(220); } };
+  document.addEventListener("touchend", touchDone, { passive: true });
+  document.addEventListener("touchcancel", touchDone, { passive: true });
 
   document.addEventListener("click", (ev) => {
     if (ev.target === sheetEl) { App.closeSheet(); return; }
